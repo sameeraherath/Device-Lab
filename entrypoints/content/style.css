@@ -227,6 +227,67 @@
   cursor: pointer;
 }
 
+/* Information while recording (not an error), e.g. the camera bubble falling back. */
+.record-note {
+  background: #1d2a3a;
+  color: #d7e8ff;
+  box-shadow: 0 0 0 1px rgba(77, 163, 255, 0.5);
+}
+
+/* ---- Camera bubble: over a corner of the device screen while recording with the camera ---- */
+.camera-bubble {
+  position: absolute;
+  z-index: 3;
+  aspect-ratio: 1;
+  max-block-size: 70%;
+  box-sizing: border-box;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #2b2d31;
+  box-shadow:
+    0 0 0 3px #fff,
+    0 4px 16px rgba(0, 0, 0, 0.35);
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.camera-bubble[data-corner='top-left'] {
+  inset: 16px auto auto 16px;
+}
+
+.camera-bubble[data-corner='top-right'] {
+  inset: 16px 16px auto auto;
+}
+
+.camera-bubble[data-corner='bottom-left'] {
+  inset: auto auto 16px 16px;
+}
+
+.camera-bubble[data-corner='bottom-right'] {
+  inset: auto 16px 16px auto;
+}
+
+.camera-bubble[data-dragging] {
+  cursor: grabbing;
+}
+
+.camera-bubble iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  pointer-events: none;
+}
+
+/* The site blocks the camera here: a placeholder, which the recorder covers with the camera. */
+.camera-bubble[data-fallback] {
+  border: 2px dashed rgba(255, 255, 255, 0.7);
+  background: rgba(43, 45, 49, 0.6);
+  box-shadow: none;
+  cursor: default;
+}
+
 /* ---- Record menu: popover under the Record button ---- */
 .rec-menu {
   inset: auto;

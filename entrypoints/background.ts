@@ -1,9 +1,9 @@
 // Background service worker: toolbar icon click adds the header rule and injects the content UI.
 import type { Browser } from 'wxt/browser';
-import { setMicGranted } from '@/lib/storage';
+import { setMediaGranted, type MediaKind } from '@/lib/storage';
 import { RECORDING_PORT } from '@/lib/messages';
 import type {
-  MicResponse,
+  MediaResponse,
   OffscreenMessage,
   OffscreenStartResponse,
   OffscreenStopResponse,
@@ -106,21 +106,28 @@ async function closeOffscreenDocument() {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-// ---- Microphone permission: asked once, in a small window, because the hidden recorder page
-// cannot show Chrome's prompt itself ----
-const MIC_BLOCKED =
-  'Microphone access was blocked. Allow it for Device Lab in Chrome’s site settings, then try again.';
-let pendingMic: { windowId: number | undefined; resolve: (r: MicResponse) => void } | null = null;
+// ---- Microphone and camera permission: asked once, in a small window, because the hidden
+// recorder page cannot show Chrome's prompt itself ----
+const BLOCKED: Record<MediaKind, string> = {
+  mic: 'Microphone access was blocked. Allow it for Device Lab in Chrome’s site settings, then try again.',
+  camera:
+    'Camera access was blocked. Allow it for Device Lab in Chrome’s site settings, then try again.',
+};
+let pendingMedia: {
+  kind: MediaKind;
+  windowId: number | undefined;
+  resolve: (r: MediaResponse) => void;
+} | null = null;
 
-function requestMic(): Promise<MicResponse> {
-  if (pendingMic)
+function requestMedia(kind: MediaKind): Promise<MediaResponse> {
+  if (pendingMedia)
     return Promise.resolve({ ok: false, error: 'A permission window is already open.' });
-  return new Promise<MicResponse>((resolve) => {
-    const entry = { windowId: undefined as number | undefined, resolve };
-    pendingMic = entry;
+  return new Promise<MediaResponse>((resolve) => {
+    const entry = { kind, windowId: undefined as number | undefined, resolve };
+    pendingMedia = entry;
     browser.windows
       .create({
-        url: browser.runtime.getURL('/media-permission.html'),
+        url: browser.runtime.getURL(`/media-permission.html?kind=${kind}`),
         type: 'popup',
         width: 440,
         height: 260,
@@ -128,15 +135,15 @@ function requestMic(): Promise<MicResponse> {
       .then((win) => {
         entry.windowId = win?.id;
       })
-      .catch((e: unknown) => finishMic({ ok: false, error: errorText(e) }));
+      .catch((e: unknown) => finishMedia({ ok: false, error: errorText(e) }));
   });
 }
 
-function finishMic(result: MicResponse) {
-  const pending = pendingMic;
+function finishMedia(result: MediaResponse) {
+  const pending = pendingMedia;
   if (!pending) return;
-  pendingMic = null;
-  void setMicGranted(result.ok);
+  pendingMedia = null;
+  void setMediaGranted(pending.kind, result.ok);
   if (pending.windowId !== undefined) void browser.windows.remove(pending.windowId).catch(() => {});
   pending.resolve(result);
 }
@@ -160,9 +167,10 @@ async function startRecording(
     } satisfies OffscreenMessage)) as OffscreenStartResponse | undefined;
     if (!response?.ok) {
       await closeOffscreenDocument();
-      if (response?.error === 'MIC_DENIED') {
-        await setMicGranted(false); // ask again next time
-        return { ok: false, error: MIC_BLOCKED };
+      if (response?.error === 'MIC_DENIED' || response?.error === 'CAMERA_DENIED') {
+        const kind = response.error === 'MIC_DENIED' ? 'mic' : 'camera';
+        await setMediaGranted(kind, false); // ask again next time
+        return { ok: false, error: BLOCKED[kind] };
       }
       return { ok: false, error: response?.error ?? 'The recorder did not answer.' };
     }
@@ -248,13 +256,15 @@ export default defineBackground(() => {
       setPaused(message.type === 'record-pause').then(sendResponse);
       return true;
     }
-    if (message.type === 'request-mic') {
-      requestMic().then(sendResponse);
+    if (message.type === 'request-media') {
+      requestMedia(message.kind).then(sendResponse);
       return true;
     }
     if (message.type === 'keepalive') return; // only keeps this worker awake
-    if (message.type === 'mic-result') {
-      finishMic(message.ok ? { ok: true } : { ok: false, error: message.error ?? MIC_BLOCKED });
+    if (message.type === 'media-result') {
+      finishMedia(
+        message.ok ? { ok: true } : { ok: false, error: message.error ?? BLOCKED[message.kind] },
+      );
       return;
     }
     if (message.type === 'capture') {
@@ -272,9 +282,10 @@ export default defineBackground(() => {
 
   // Closing the permission window without choosing counts as "no".
   browser.windows.onRemoved.addListener((windowId) => {
-    if (pendingMic && pendingMic.windowId === windowId) {
-      pendingMic.windowId = undefined;
-      finishMic({ ok: false, error: 'Microphone permission was not given.' });
+    if (pendingMedia && pendingMedia.windowId === windowId) {
+      const what = pendingMedia.kind === 'mic' ? 'Microphone' : 'Camera';
+      pendingMedia.windowId = undefined;
+      finishMedia({ ok: false, error: `${what} permission was not given.` });
     }
   });
 

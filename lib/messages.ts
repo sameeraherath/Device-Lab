@@ -1,3 +1,5 @@
+import type { MediaKind } from './storage';
+
 // Typed messages sent from the content script to the background worker.
 export type RuntimeMessage =
   | { type: 'close' } // last window closed: drop the header rule
@@ -6,8 +8,8 @@ export type RuntimeMessage =
   | { type: 'record-stop' } // stop the recording and open the review page
   | { type: 'record-pause' } // pause the recording (nothing is recorded until resumed)
   | { type: 'record-resume' }
-  | { type: 'request-mic' } // ask for microphone permission (opens a small window)
-  | { type: 'mic-result'; ok: boolean; error?: string } // the answer, from that window
+  | { type: 'request-media'; kind: MediaKind } // ask for mic or camera permission (small window)
+  | { type: 'media-result'; kind: MediaKind; ok: boolean; error?: string } // the answer, from it
   | { type: 'keepalive' }; // sent while the permission window is open, so the worker stays awake
 
 export type CaptureResponse = { ok: true; dataUrl: string } | { ok: false; error: string };
@@ -45,6 +47,11 @@ export interface RecordStartOptions {
   /** Record the sound the page plays. */
   pageAudio: boolean;
   /**
+   * The page blocks the camera bubble, so the recorder draws the camera itself, as a circle at
+   * this rectangle (CSS px of the viewport, like `rect`). Camera permission is already granted.
+   */
+  camera?: { rect: ViewRect };
+  /**
    * Record the device with its frame: `rect` is then the whole device, and `mask` is a PNG data URL
    * whose alpha is the device's shape (taken once at the start; the device cannot move meanwhile).
    */
@@ -58,7 +65,7 @@ export interface RecordStartOptions {
 }
 
 export type RecordResponse = { ok: true } | { ok: false; error: string };
-export type MicResponse = { ok: true } | { ok: false; error: string };
+export type MediaResponse = { ok: true } | { ok: false; error: string };
 
 // Messages between the background worker and the offscreen recorder. `target` keeps them from
 // being handled by any other extension page.
@@ -107,12 +114,13 @@ export async function sendRecordMessage(
   }
 }
 
-/** Asks for microphone permission. Opens a small window the first time; answers when decided. */
-export async function requestMic(): Promise<MicResponse> {
+/** Asks for mic or camera permission. Opens a small window the first time; answers when decided. */
+export async function requestMedia(kind: MediaKind): Promise<MediaResponse> {
   try {
     const response = (await browser.runtime.sendMessage({
-      type: 'request-mic',
-    } satisfies RuntimeMessage)) as MicResponse | undefined;
+      type: 'request-media',
+      kind,
+    } satisfies RuntimeMessage)) as MediaResponse | undefined;
     return response ?? { ok: false, error: 'The permission service did not answer.' };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

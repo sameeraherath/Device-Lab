@@ -257,20 +257,23 @@ export async function setRecordPrefs(prefs: RecordPrefs): Promise<void> {
   }
 }
 
-// Whether the microphone has been allowed for this extension (set after Chrome's prompt).
-const MIC_KEY = 'micGranted';
+/** A device Chrome asks permission for: the microphone or the camera. */
+export type MediaKind = 'mic' | 'camera';
 
-export async function getMicGranted(): Promise<boolean> {
+// Whether the microphone or camera has been allowed for this extension (set after Chrome's prompt).
+const MEDIA_KEYS: Record<MediaKind, string> = { mic: 'micGranted', camera: 'cameraGranted' };
+
+export async function getMediaGranted(kind: MediaKind): Promise<boolean> {
   try {
-    return (await browser.storage.local.get(MIC_KEY))[MIC_KEY] === true;
+    return (await browser.storage.local.get(MEDIA_KEYS[kind]))[MEDIA_KEYS[kind]] === true;
   } catch {
     return false;
   }
 }
 
-export async function setMicGranted(granted: boolean): Promise<void> {
+export async function setMediaGranted(kind: MediaKind, granted: boolean): Promise<void> {
   try {
-    await browser.storage.local.set({ [MIC_KEY]: granted });
+    await browser.storage.local.set({ [MEDIA_KEYS[kind]]: granted });
   } catch {
     // Storage is a convenience only; ignore failures.
   }

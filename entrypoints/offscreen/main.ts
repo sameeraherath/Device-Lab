@@ -179,10 +179,16 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
   let source: FrameSource | null = null;
   let micStream: MediaStream | null = null;
   let audioContext: AudioContext | null = null;
+  let cameraStream: MediaStream | null = null;
+  let cameraTimer = 0;
+  /** Stops the microphone, the camera and the audio mixer. */
   const releaseAudio = () => {
+    window.clearInterval(cameraTimer);
     micStream?.getTracks().forEach((t) => t.stop());
+    cameraStream?.getTracks().forEach((t) => t.stop());
     void audioContext?.close().catch(() => {});
     micStream = null;
+    cameraStream = null;
     audioContext = null;
   };
   const releaseAll = () => {
@@ -267,7 +273,17 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: transparent })!;
+    const out = canvas.getContext('2d', { alpha: transparent })!;
+    // With the recorder's own camera circle, tab frames go to a base picture first, and the
+    // output is redrawn at the frame rate (a still page sends few frames; the camera keeps moving).
+    const base = options.camera ? new OffscreenCanvas(width, height) : null;
+    const ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D = base
+      ? base.getContext('2d', { alpha: transparent })!
+      : out;
+    // Tab video pixels to output pixels: `k` per pixel, starting at (ox, oy).
+    let k = width / sw;
+    let ox = 0;
+    let oy = 0;
 
     let draw: (f: CanvasImageSource) => void;
     if (!frame) {
@@ -280,6 +296,9 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       const dh = Math.max(2, Math.round(sh * fit));
       const dx = Math.round((width - dw) / 2);
       const dy = Math.round((height - dh) / 2);
+      k = dw / sw;
+      ox = dx;
+      oy = dy;
       const work = new OffscreenCanvas(dw, dh);
       const wctx = work.getContext('2d')!;
       draw = (f) => {
@@ -295,6 +314,57 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
         }
         ctx.drawImage(work, dx, dy);
       };
+    }
+
+    if (options.camera && base) {
+      // The site blocks the camera bubble: draw the camera as a mirrored circle in its place.
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: 'user' },
+          audio: false,
+        });
+      } catch (e) {
+        if (e instanceof DOMException && /NotAllowed|Security/.test(e.name)) {
+          throw new Error('CAMERA_DENIED', { cause: e });
+        }
+        if (e instanceof DOMException && e.name === 'NotFoundError') {
+          throw new Error('No camera was found. Connect one or record without the camera.', {
+            cause: e,
+          });
+        }
+        throw e;
+      }
+      const cam = document.createElement('video');
+      cam.muted = true;
+      cam.srcObject = cameraStream;
+      await cam.play();
+      const c = options.camera.rect;
+      const cx = (c.x * scale - sx) * k + ox;
+      const cy = (c.y * scale - sy) * k + oy;
+      const d = c.w * scale * k;
+      const ring = Math.max(2, 3 * scale * k);
+      cameraTimer = window.setInterval(() => {
+        if (session?.paused) return;
+        if (transparent) out.clearRect(0, 0, width, height);
+        out.drawImage(base, 0, 0);
+        const vw = cam.videoWidth;
+        const vh = cam.videoHeight;
+        if (!vw || !vh) return;
+        const side = Math.min(vw, vh);
+        out.save();
+        out.beginPath();
+        out.arc(cx + d / 2, cy + d / 2, d / 2, 0, Math.PI * 2);
+        out.clip();
+        out.translate(cx + d, cy);
+        out.scale(-1, 1); // a mirror, like the bubble on the page
+        out.drawImage(cam, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, d, d);
+        out.restore();
+        out.beginPath();
+        out.arc(cx + d / 2, cy + d / 2, d / 2 - ring / 2, 0, Math.PI * 2);
+        out.lineWidth = ring;
+        out.strokeStyle = '#fff';
+        out.stroke();
+      }, 1000 / FPS);
     }
 
     const hasAudio = mixedTrack !== null;

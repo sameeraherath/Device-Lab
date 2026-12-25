@@ -2,7 +2,7 @@
 // "Start recording". While a recording or countdown runs, the button stops or cancels it instead.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { canAutoScroll, SCROLL_SPEEDS } from '@/lib/autoScroll';
-import { requestMic } from '@/lib/messages';
+import { requestMedia } from '@/lib/messages';
 import {
   cancelCountdown,
   pauseRecording,
@@ -16,9 +16,11 @@ import { PADDINGS } from './ScreenshotDialog';
 import {
   DEFAULT_RECORD_PREFS,
   MAX_COUNTDOWN,
-  getMicGranted,
+  getMediaGranted,
   getRecordPrefs,
   setRecordPrefs,
+  type CameraCorner,
+  type CameraSize,
   type RecordMode,
   type RecordPrefs,
   type RecordQuality,
@@ -42,7 +44,18 @@ const SPEEDS: { id: ScrollSpeed; name: string }[] = [
   { id: 'fast', name: 'Fast' },
 ];
 
-const SOON = 'Coming in the next update';
+const CORNERS: { id: CameraCorner; name: string }[] = [
+  { id: 'top-left', name: 'Top left' },
+  { id: 'top-right', name: 'Top right' },
+  { id: 'bottom-left', name: 'Bottom left' },
+  { id: 'bottom-right', name: 'Bottom right' },
+];
+
+const CAMERA_SIZES: { id: CameraSize; name: string }[] = [
+  { id: 'small', name: 'S' },
+  { id: 'medium', name: 'M' },
+  { id: 'large', name: 'L' },
+];
 
 /** Small drawings of what goes in the video. */
 function ModeDrawing({ mode }: { mode: RecordMode }) {
@@ -158,9 +171,9 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
       update({ mic: false });
       return;
     }
-    if (!(await getMicGranted())) {
+    if (!(await getMediaGranted('mic'))) {
       setMicNote('Waiting for permission…');
-      const result = await requestMic();
+      const result = await requestMedia('mic');
       if (!result.ok) {
         update({ mic: false });
         setMicNote(result.error);
@@ -313,14 +326,57 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
             type="button"
             class="rec-tile"
             role="radio"
-            aria-checked={false}
-            aria-disabled="true"
-            title={`Device with camera. ${SOON}`}
+            aria-checked={prefs.mode === 'camera'}
+            title="Device with your camera in a corner"
+            onClick={() => update({ mode: 'camera' })}
           >
             <ModeDrawing mode="camera" />
-            <span class="visually-hidden">Device with camera ({SOON})</span>
+            <span class="visually-hidden">Device with camera</span>
           </button>
         </div>
+        {prefs.mode === 'camera' && (
+          <div class="rec-row">
+            <span class="rec-icon" aria-hidden="true">
+              <Svg>
+                <circle cx="12" cy="12" r="9" />
+                <circle cx="12" cy="10" r="3" />
+                <path d="M6.5 18.5c1.5-3 9.5-3 11 0" />
+              </Svg>
+            </span>
+            <span class="rec-label">Camera</span>
+            <span class="rec-select">
+              <select
+                aria-label="Camera corner"
+                value={prefs.cameraCorner}
+                onChange={(e) =>
+                  update({
+                    cameraCorner: (e.currentTarget as HTMLSelectElement).value as CameraCorner,
+                  })
+                }
+              >
+                {CORNERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </span>
+            <div class="rec-seg" role="radiogroup" aria-label="Camera size">
+              {CAMERA_SIZES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.cameraSize === c.id}
+                  aria-label={`${c.id[0]!.toUpperCase()}${c.id.slice(1)} camera`}
+                  onClick={() => update({ cameraSize: c.id })}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div class="rec-row">
           <span class="rec-icon" aria-hidden="true">
