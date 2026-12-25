@@ -2295,6 +2295,11 @@
   box-shadow: none !important;
 }
 
+/* The title bar's drop shadow reaches over the top of the device: keep only its thin ring. */
+.window[data-capture-target] .titlebar {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
 /* Screen: only the page area, like a screenshot taken on the device itself. */
 /* Full page: the whole screen as it is, without the icon bar or title bars. */
 :host(.capturing-view) .sidebar,
