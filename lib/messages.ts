@@ -42,6 +42,17 @@ export interface RecordStartOptions {
   mic: boolean;
   /** Record the sound the page plays. */
   pageAudio: boolean;
+  /**
+   * Record the device with its frame: `rect` is then the whole device, and `mask` is a PNG data URL
+   * whose alpha is the device's shape (taken once at the start; the device cannot move meanwhile).
+   */
+  frame?: {
+    mask: string;
+    /** A colour (#rrggbb) around the device, or `null` for a transparent video. */
+    color: string | null;
+    /** Space around the device, as a share of its longer side. */
+    padding: number;
+  };
 }
 
 export type RecordResponse = { ok: true } | { ok: false; error: string };

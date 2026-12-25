@@ -3,9 +3,9 @@
 // untouched while recording, and exposes the state to the UI.
 import { useEffect, useState } from 'preact/hooks';
 import { runAutoScroll } from './autoScroll';
-import { CaptureError, assertInView, measure } from './capture';
-import { RECORDING_PORT, requestMic, sendRecordMessage } from './messages';
-import { getMicGranted, type RecordPrefs } from './storage';
+import { CaptureError, assertInView, captureWindow, measure } from './capture';
+import { RECORDING_PORT, requestMic, sendRecordMessage, type RecordStartOptions } from './messages';
+import { PADDING_SHARE, getMicGranted, type RecordPrefs } from './storage';
 
 export type RecordPhase = 'idle' | 'countdown' | 'starting' | 'recording' | 'stopping';
 
@@ -94,7 +94,17 @@ export async function startRecording(
   deviceName: string,
   prefs: Pick<
     RecordPrefs,
-    'quality' | 'fps' | 'countdown' | 'autoScroll' | 'scrollSpeed' | 'mic' | 'pageAudio'
+    | 'quality'
+    | 'fps'
+    | 'countdown'
+    | 'autoScroll'
+    | 'scrollSpeed'
+    | 'mic'
+    | 'pageAudio'
+    | 'frame'
+    | 'transparent'
+    | 'bgColor'
+    | 'padding'
   >,
 ): Promise<void> {
   if (state.phase !== 'idle') return;
@@ -119,14 +129,28 @@ export async function startRecording(
     if (target.hasAttribute('data-minimized')) {
       throw new CaptureError('Restore the window first, then start recording.');
     }
-    const screenEl = target.querySelector<HTMLElement>('.screen');
-    if (!screenEl) throw new CaptureError('The device is not ready yet. Try again in a moment.');
-    const rect = measure(screenEl);
+    // The part that is recorded: the screen alone, or the whole device with its frame.
+    const cropEl = target.querySelector<HTMLElement>(prefs.frame ? '.device' : '.screen');
+    if (!cropEl) throw new CaptureError('The device is not ready yet. Try again in a moment.');
+    const rect = measure(cropEl);
     assertInView(rect);
 
-    // Same look as a "screen" screenshot: square corners, no cutout. Removed when it ends.
+    // The device's shape, once: the same white-then-black capture as a "device" screenshot.
+    // Its alpha cuts the page behind out of every video frame.
+    let frameOptions: RecordStartOptions['frame'];
+    if (prefs.frame) {
+      const shape = await captureWindow(target.getRootNode() as ShadowRoot, windowId, 'device');
+      frameOptions = {
+        mask: shape.canvas.toDataURL('image/png'),
+        color: prefs.transparent ? null : prefs.bgColor,
+        padding: prefs.transparent ? 0 : (PADDING_SHARE[prefs.padding] ?? 0),
+      };
+    }
+
+    // Screen only: the look of a "screen" screenshot (square corners, no cutout). With the frame:
+    // the look of a "device" screenshot (no shadows). Removed when it ends.
     target.setAttribute('data-capture-target', '');
-    target.setAttribute('data-capture-mode', 'screen');
+    target.setAttribute('data-capture-mode', prefs.frame ? 'device' : 'screen');
     cleanup = () => {
       target.removeAttribute('data-capture-target');
       target.removeAttribute('data-capture-mode');
@@ -150,11 +174,12 @@ export async function startRecording(
         },
         dpr: window.devicePixelRatio || 1,
         deviceName,
-        trim: scaled ? 1 : 0,
+        trim: scaled && !prefs.frame ? 1 : 0,
         quality: prefs.quality,
         fps: prefs.fps,
         mic: prefs.mic,
         pageAudio: prefs.pageAudio,
+        ...(frameOptions ? { frame: frameOptions } : {}),
       },
     });
     if (!response.ok) throw new CaptureError(response.error);
@@ -163,7 +188,7 @@ export async function startRecording(
 
     // The crop is fixed on the screen, so a moved or resized device would record the wrong area.
     const watch = window.setInterval(() => {
-      const now = measure(screenEl);
+      const now = measure(cropEl);
       const moved = ['x', 'y', 'w', 'h'].some(
         (k) => Math.abs(now[k as keyof typeof now] - rect[k as keyof typeof rect]) > 0.5,
       );

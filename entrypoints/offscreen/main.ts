@@ -39,6 +39,9 @@ const AUDIO_MIME_TYPES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=opus',
 ];
+/** A transparent video needs WebM: MP4 (H.264) has no alpha. VP8 and VP9 keep it in Chrome. */
+const ALPHA_MIME_TYPES = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+const ALPHA_AUDIO_MIME_TYPES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus'];
 /** If the encoder never reports that it finished, give up waiting after this long. */
 const STOP_TIMEOUT_MS = 15_000;
 
@@ -135,6 +138,7 @@ interface Session {
   width: number;
   height: number;
   hasAudio: boolean;
+  transparent: boolean;
   /** Stops the audio sources and closes the audio mixer. */
   releaseAudio: () => void;
   options: RecordStartOptions;
@@ -231,35 +235,68 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
     const scale = [options.viewport.w, options.viewport.clientW]
       .map(scaleFor)
       .reduce((best, s) => (Math.abs(s - options.dpr) < Math.abs(best - options.dpr) ? s : best));
-    const { rect, trim } = options;
-    const sx = Math.max(0, Math.ceil(rect.x * scale - 1e-6) + trim);
-    const sy = Math.max(0, Math.ceil(rect.y * scale - 1e-6) + trim);
-    const sw = Math.min(
-      source.width - sx,
-      Math.floor((rect.x + rect.w) * scale + 1e-6) - sx - trim,
-    );
-    const sh = Math.min(
-      source.height - sy,
-      Math.floor((rect.y + rect.h) * scale + 1e-6) - sy - trim,
-    );
+    const { rect, trim, frame } = options;
+    // Screen only: whole pixels inside the screen, so no edge pixel is a blend with the bezel.
+    // With the frame: every pixel the device touches (its edge is cut by the mask).
+    const lo = frame ? Math.floor : Math.ceil;
+    const hi = frame ? Math.ceil : Math.floor;
+    const e = frame ? 1e-6 : -1e-6;
+    const sx = Math.max(0, lo(rect.x * scale + e) + trim);
+    const sy = Math.max(0, lo(rect.y * scale + e) + trim);
+    const sw = Math.min(source.width - sx, hi((rect.x + rect.w) * scale - e) - sx - trim);
+    const sh = Math.min(source.height - sy, hi((rect.y + rect.h) * scale - e) - sy - trim);
     if (sw < 16 || sh < 16) throw new Error('The device is too small or off screen to record.');
+
+    // The whole picture: the crop, plus the space around a framed device on a colour.
+    const pad = frame ? Math.round(Math.max(sw, sh) * frame.padding) : 0;
+    const fullW = sw + pad * 2;
+    const fullH = sh + pad * 2;
 
     // Shrink to the chosen quality (never enlarge), keeping the shape. H.264 needs even sizes.
     const preset = QUALITY[options.quality] ?? QUALITY.good;
-    const fit = Math.min(1, preset.longSide / Math.max(sw, sh));
-    const width = even(sw * fit);
-    const height = even(sh * fit);
+    const fit = Math.min(1, preset.longSide / Math.max(fullW, fullH));
+    const width = even(fullW * fit);
+    const height = even(fullH * fit);
 
+    const transparent = !!frame && frame.color === null;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: false })!;
+    const ctx = canvas.getContext('2d', { alpha: transparent })!;
+
+    let draw: (f: CanvasImageSource) => void;
+    if (!frame) {
+      draw = (f) => ctx.drawImage(f, sx, sy, sw, sh, 0, 0, width, height);
+    } else {
+      // Each frame: the device box, cut to the device's shape by the mask's alpha, then put on
+      // the background (or nothing, for a transparent video), centred in the padding.
+      const mask = await createImageBitmap(await (await fetch(frame.mask)).blob());
+      const dw = Math.max(2, Math.round(sw * fit));
+      const dh = Math.max(2, Math.round(sh * fit));
+      const dx = Math.round((width - dw) / 2);
+      const dy = Math.round((height - dh) / 2);
+      const work = new OffscreenCanvas(dw, dh);
+      const wctx = work.getContext('2d')!;
+      draw = (f) => {
+        wctx.globalCompositeOperation = 'copy';
+        wctx.drawImage(f, sx, sy, sw, sh, 0, 0, dw, dh);
+        wctx.globalCompositeOperation = 'destination-in';
+        wctx.drawImage(mask, 0, 0, dw, dh);
+        if (transparent) {
+          ctx.clearRect(0, 0, width, height);
+        } else {
+          ctx.fillStyle = frame.color!;
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.drawImage(work, dx, dy);
+      };
+    }
 
     const hasAudio = mixedTrack !== null;
-    const mimeType =
-      [...(hasAudio ? AUDIO_MIME_TYPES : []), ...VIDEO_MIME_TYPES].find((t) =>
-        MediaRecorder.isTypeSupported(t),
-      ) ?? '';
+    const candidates = transparent
+      ? [...(hasAudio ? ALPHA_AUDIO_MIME_TYPES : []), ...ALPHA_MIME_TYPES]
+      : [...(hasAudio ? AUDIO_MIME_TYPES : []), ...VIDEO_MIME_TYPES];
+    const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
     // The canvas stream sends a frame whenever the canvas is drawn, at most FPS a second.
     const output = canvas.captureStream(FPS);
     if (mixedTrack) output.addTrack(mixedTrack);
@@ -276,7 +313,7 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       if (e.data.size > 0) chunks.push(e.data);
     };
 
-    source.start((frame) => ctx.drawImage(frame, sx, sy, sw, sh, 0, 0, width, height));
+    source.start(draw);
     recorder.start(1000);
 
     session = {
@@ -289,6 +326,7 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       width,
       height,
       hasAudio,
+      transparent,
       releaseAudio,
       options,
     };
@@ -330,6 +368,7 @@ async function stop(): Promise<string> {
     width: s.width,
     height: s.height,
     hasAudio: s.hasAudio,
+    transparent: s.transparent,
   });
   s.chunks.length = 0;
   return id;

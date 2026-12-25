@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { canAutoScroll, SCROLL_SPEEDS } from '@/lib/autoScroll';
 import { requestMic } from '@/lib/messages';
 import { cancelCountdown, startRecording, stopRecording, useRecordState } from '@/lib/record';
+import { PADDINGS } from './ScreenshotDialog';
 import {
   DEFAULT_RECORD_PREFS,
   MAX_COUNTDOWN,
@@ -14,6 +15,7 @@ import {
   type RecordPrefs,
   type RecordQuality,
   type ScrollSpeed,
+  type ShotPadding,
 } from '@/lib/storage';
 
 const hasInvokers = 'commandForElement' in HTMLButtonElement.prototype;
@@ -295,6 +297,89 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
           </button>
         </div>
 
+        <div class="rec-row">
+          <span class="rec-icon" aria-hidden="true">
+            <Svg>
+              <rect x="7" y="2" width="10" height="20" rx="3" />
+              <rect x="9" y="5" width="6" height="13" rx="1" />
+            </Svg>
+          </span>
+          <span class="rec-label" id={`${menuId}-area`}>
+            Record
+          </span>
+          <div class="rec-seg" role="radiogroup" aria-labelledby={`${menuId}-area`}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!prefs.frame}
+              title="Only the screen, like a recording made on the device"
+              onClick={() => update({ frame: false })}
+            >
+              Screen
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={prefs.frame}
+              title="The device with its frame"
+              onClick={() => update({ frame: true })}
+            >
+              With frame
+            </button>
+          </div>
+        </div>
+        {prefs.frame && (
+          <>
+            <Switch
+              label="Transparent background"
+              checked={prefs.transparent}
+              onChange={(transparent) => update({ transparent })}
+            >
+              <Svg>
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 12h18M12 3v18" />
+              </Svg>
+            </Switch>
+            {prefs.transparent ? (
+              <p class="rec-note">Saved as WebM, the video format that keeps transparency.</p>
+            ) : (
+              <div class="rec-row">
+                <span class="rec-icon" aria-hidden="true">
+                  <Svg>
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <rect x="8" y="7" width="8" height="10" rx="1.5" />
+                  </Svg>
+                </span>
+                <span class="rec-label">Background</span>
+                <input
+                  type="color"
+                  class="rec-color"
+                  aria-label="Background colour"
+                  value={prefs.bgColor}
+                  onChange={(e) => update({ bgColor: (e.currentTarget as HTMLInputElement).value })}
+                />
+                <span class="rec-select">
+                  <select
+                    aria-label="Space around the device"
+                    value={prefs.padding}
+                    onChange={(e) =>
+                      update({
+                        padding: (e.currentTarget as HTMLSelectElement).value as ShotPadding,
+                      })
+                    }
+                  >
+                    {PADDINGS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id === 'none' ? 'No space' : `${p.label} space`}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </div>
+            )}
+          </>
+        )}
+
         <Switch label="Microphone" checked={prefs.mic} onChange={(on) => void toggleMic(on)}>
           <Svg>
             <rect x="9" y="3" width="6" height="11" rx="3" />
@@ -445,18 +530,6 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
               ))}
             </div>
           </div>
-          <Switch
-            label="Transparent background"
-            checked={false}
-            disabled
-            title={SOON}
-            onChange={() => {}}
-          >
-            <Svg>
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M3 12h18M12 3v18" />
-            </Svg>
-          </Switch>
         </details>
       </div>
       <span class="visually-hidden" role="status">

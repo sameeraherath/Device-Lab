@@ -112,10 +112,17 @@ function App() {
         {rec.deviceName} · {rec.width}×{rec.height} · {formatDuration(rec.durationMs)} ·{' '}
         {formatSize(rec.blob.size)} · {extensionFor(rec.mimeType).toUpperCase()}
         {rec.hasAudio ? ' · with audio' : ''}
+        {rec.transparent ? ' · transparent' : ''}
       </p>
-      <div class="player">
+      <div class="player" data-transparent={rec.transparent ? '' : undefined}>
         <video src={url} controls />
       </div>
+      {rec.transparent && (
+        <p class="meta">
+          The background is transparent. It plays that way in Chrome and in video editors that
+          support WebM with transparency.
+        </p>
+      )}
       <div class="actions">
         <button type="button" class="primary" onClick={download}>
           Download

@@ -66,6 +66,11 @@ video {
   background: #000;
 }
 
+/* A transparent video is shown on a checkerboard, so the see-through parts are visible. */
+.player[data-transparent] video {
+  background: repeating-conic-gradient(#8a8f98 0 25%, #c9ccd1 0 50%) 0 0 / 20px 20px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
