@@ -27,18 +27,25 @@ export function canAutoScroll(frame: HTMLIFrameElement | null | undefined): bool
 
 const maxScroll = (el: Element) => Math.max(0, el.scrollHeight - el.clientHeight);
 
+export interface AutoScroll {
+  cancel(): void;
+  /** Holds still (while the recording is paused). */
+  pause(): void;
+  resume(): void;
+}
+
 /**
  * Scrolls the framed page down at `speed`, from where it is now. Calls `onDone` after it has
- * rested at the bottom for a moment, then stops. Returns a function that cancels it.
+ * rested at the bottom for a moment, then stops. Returns controls to cancel, pause and resume it.
  * Does nothing (and never calls `onDone`) when the page has nowhere to scroll.
  */
 export function runAutoScroll(
   frame: HTMLIFrameElement,
   speed: ScrollSpeed,
   onDone: () => void,
-): () => void {
+): AutoScroll {
   const el = scroller(frame);
-  if (!el || maxScroll(el) <= 0) return () => {};
+  if (!el || maxScroll(el) <= 0) return { cancel() {}, pause() {}, resume() {} };
 
   const pxPerMs = SCROLL_SPEEDS[speed] / 1000;
   let pos = el.scrollTop;
@@ -46,9 +53,10 @@ export function runAutoScroll(
   let atBottomSince: number | null = null;
   let raf = 0;
   let stopped = false;
+  let paused = false;
 
   const tick = (now: number) => {
-    if (stopped) return;
+    if (stopped || paused) return;
     // Someone scrolled by hand: carry on from where they left it.
     if (Math.abs(el.scrollTop - pos) > 2) pos = el.scrollTop;
     const max = maxScroll(el); // lazy-loaded pages grow while we scroll
@@ -69,8 +77,21 @@ export function runAutoScroll(
   };
   raf = requestAnimationFrame(tick);
 
-  return () => {
-    stopped = true;
-    cancelAnimationFrame(raf);
+  return {
+    cancel() {
+      stopped = true;
+      cancelAnimationFrame(raf);
+    },
+    pause() {
+      paused = true;
+      cancelAnimationFrame(raf);
+    },
+    resume() {
+      if (stopped || !paused) return;
+      paused = false;
+      last = performance.now();
+      atBottomSince = null;
+      raf = requestAnimationFrame(tick);
+    },
   };
 }

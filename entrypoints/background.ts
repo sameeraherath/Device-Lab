@@ -212,6 +212,20 @@ async function stopOnce(): Promise<RecordResponse> {
   }
 }
 
+/** Pauses or resumes the recorder page. */
+async function setPaused(paused: boolean): Promise<RecordResponse> {
+  if (!(await hasOffscreenDocument())) return { ok: false, error: 'No recording is running.' };
+  try {
+    const response = (await browser.runtime.sendMessage({
+      target: 'offscreen',
+      type: paused ? 'offscreen-pause' : 'offscreen-resume',
+    } satisfies OffscreenMessage)) as RecordResponse | undefined;
+    return response ?? { ok: false, error: 'The recorder did not answer.' };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+}
+
 export default defineBackground(() => {
   browser.action.onClicked.addListener((tab) => {
     void activate(tab);
@@ -228,6 +242,10 @@ export default defineBackground(() => {
     }
     if (message.type === 'record-stop') {
       stopRecording().then(sendResponse);
+      return true;
+    }
+    if (message.type === 'record-pause' || message.type === 'record-resume') {
+      setPaused(message.type === 'record-pause').then(sendResponse);
       return true;
     }
     if (message.type === 'request-mic') {

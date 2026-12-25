@@ -143,7 +143,49 @@
   cursor: default;
 }
 
+.record-pause {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  margin-inline-end: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+}
+
+.record-pause svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.record-pause:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.record-pause:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Paused: the record button stops pulsing and its time blinks. */
+.window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] {
+  background: #8a2a24;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] svg {
+    animation: none;
+  }
+
+  .window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] span {
+    animation: record-pulse 1s steps(2, jump-none) infinite;
+  }
+
   .record-btn[data-recording] svg {
     animation: record-pulse 1.2s ease-in-out infinite;
   }

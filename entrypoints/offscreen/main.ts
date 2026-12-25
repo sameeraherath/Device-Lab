@@ -139,6 +139,11 @@ interface Session {
   height: number;
   hasAudio: boolean;
   transparent: boolean;
+  /** While paused, no frames are drawn and the recorder keeps nothing. */
+  paused: boolean;
+  /** When the current pause began, and the paused time before it, left out of the duration. */
+  pausedAt: number | null;
+  pausedMs: number;
   /** Stops the audio sources and closes the audio mixer. */
   releaseAudio: () => void;
   options: RecordStartOptions;
@@ -313,7 +318,9 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       if (e.data.size > 0) chunks.push(e.data);
     };
 
-    source.start(draw);
+    source.start((f) => {
+      if (!session?.paused) draw(f);
+    });
     recorder.start(1000);
 
     session = {
@@ -327,12 +334,30 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       height,
       hasAudio,
       transparent,
+      paused: false,
+      pausedAt: null,
+      pausedMs: 0,
       releaseAudio,
       options,
     };
   } catch (e) {
     releaseAll();
     throw e;
+  }
+}
+
+function setPaused(paused: boolean) {
+  const s = session;
+  if (!s) throw new Error('No recording is running.');
+  if (s.paused === paused) return;
+  s.paused = paused;
+  if (paused) {
+    s.pausedAt = Date.now();
+    if (s.recorder.state === 'recording') s.recorder.pause();
+  } else {
+    s.pausedMs += Date.now() - (s.pausedAt ?? Date.now());
+    s.pausedAt = null;
+    if (s.recorder.state === 'paused') s.recorder.resume();
   }
 }
 
@@ -364,7 +389,7 @@ async function stop(): Promise<string> {
     mimeType: s.mimeType,
     deviceName: s.options.deviceName,
     createdAt: Date.now(),
-    durationMs: Date.now() - s.startedAt,
+    durationMs: Date.now() - s.startedAt - s.pausedMs - (s.pausedAt ? Date.now() - s.pausedAt : 0),
     width: s.width,
     height: s.height,
     hasAudio: s.hasAudio,
@@ -385,6 +410,15 @@ browser.runtime.onMessage.addListener((message: OffscreenMessage, _sender, sendR
         sendResponse({ ok: false, error: errorText(e) } satisfies OffscreenStartResponse),
       );
     return true;
+  }
+  if (message.type === 'offscreen-pause' || message.type === 'offscreen-resume') {
+    try {
+      setPaused(message.type === 'offscreen-pause');
+      sendResponse({ ok: true });
+    } catch (e) {
+      sendResponse({ ok: false, error: errorText(e) });
+    }
+    return;
   }
   if (message.type === 'offscreen-stop') {
     stop()

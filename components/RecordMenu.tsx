@@ -3,7 +3,15 @@
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { canAutoScroll, SCROLL_SPEEDS } from '@/lib/autoScroll';
 import { requestMic } from '@/lib/messages';
-import { cancelCountdown, startRecording, stopRecording, useRecordState } from '@/lib/record';
+import {
+  cancelCountdown,
+  pauseRecording,
+  resumeRecording,
+  startRecording,
+  stopRecording,
+  useRecordState,
+  type RecordState,
+} from '@/lib/record';
 import { PADDINGS } from './ScreenshotDialog';
 import {
   DEFAULT_RECORD_PREFS,
@@ -128,7 +136,8 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
   // False when the framed page is from another site and cannot be scrolled by script.
   const [canScroll, setCanScroll] = useState(true);
   const mine = record.windowId === windowId;
-  const recording = mine && record.phase === 'recording';
+  const paused = mine && record.phase === 'paused';
+  const recording = mine && (record.phase === 'recording' || paused);
   const counting = mine && record.phase === 'countdown';
   const busy = record.phase !== 'idle' && !recording && !counting;
   const otherActive = record.phase !== 'idle' && !mine;
@@ -259,10 +268,26 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
             </>
           )}
         </svg>
-        <span>
-          {recording ? <RecordTimer startedAt={record.startedAt} /> : counting ? 'Cancel' : 'Rec'}
-        </span>
+        <span>{recording ? <RecordTimer record={record} /> : counting ? 'Cancel' : 'Rec'}</span>
       </button>
+      {recording && (
+        <button
+          type="button"
+          class="record-pause"
+          aria-label={paused ? 'Resume recording' : 'Pause recording'}
+          title={paused ? 'Resume recording' : 'Pause recording'}
+          aria-pressed={paused}
+          onClick={() => void (paused ? resumeRecording() : pauseRecording())}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            {paused ? (
+              <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+            ) : (
+              <path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" />
+            )}
+          </svg>
+        </button>
+      )}
       {/* Right after its trigger, so browsers add no implicit aria-details. */}
       <div
         ref={menuRef}
@@ -533,20 +558,28 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
         </details>
       </div>
       <span class="visually-hidden" role="status">
-        {counting ? `Recording starts in ${record.countdown}` : recording ? 'Recording' : ''}
+        {counting
+          ? `Recording starts in ${record.countdown}`
+          : paused
+            ? 'Recording paused'
+            : recording
+              ? 'Recording'
+              : ''}
       </span>
     </>
   );
 }
 
-/** Elapsed recording time, m:ss, ticking once a second. */
-function RecordTimer({ startedAt }: { startedAt: number | null }) {
+/** Recorded time (pauses left out), m:ss, ticking once a second. */
+function RecordTimer({ record }: { record: RecordState }) {
+  const { startedAt, pausedAt, pausedMs } = record;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  const total = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const until = pausedAt ?? now;
+  const total = startedAt ? Math.max(0, Math.floor((until - startedAt - pausedMs) / 1000)) : 0;
   return (
     <>
       Stop {Math.floor(total / 60)}:{String(total % 60).padStart(2, '0')}

@@ -35,7 +35,8 @@ export function DeviceWindow({ win, pageUrl }: Props) {
   const [dragging, setDragging] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const record = useRecordState();
-  const recordingHere = record.windowId === win.id && record.phase === 'recording';
+  const recordingHere =
+    record.windowId === win.id && (record.phase === 'recording' || record.phase === 'paused');
   // Closing the window while it records keeps the video.
   useEffect(() => () => stopIfRecording(win.id), [win.id]);
   const iframeRef = useRef<HTMLIFrameElement>(null);

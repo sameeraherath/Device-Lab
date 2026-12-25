@@ -2,12 +2,12 @@
 // recorder do the capturing; this measures the device's screen, keeps the window on top and
 // untouched while recording, and exposes the state to the UI.
 import { useEffect, useState } from 'preact/hooks';
-import { runAutoScroll } from './autoScroll';
+import { runAutoScroll, type AutoScroll } from './autoScroll';
 import { CaptureError, assertInView, captureWindow, measure } from './capture';
 import { RECORDING_PORT, requestMic, sendRecordMessage, type RecordStartOptions } from './messages';
 import { PADDING_SHARE, getMicGranted, type RecordPrefs } from './storage';
 
-export type RecordPhase = 'idle' | 'countdown' | 'starting' | 'recording' | 'stopping';
+export type RecordPhase = 'idle' | 'countdown' | 'starting' | 'recording' | 'paused' | 'stopping';
 
 export interface RecordState {
   phase: RecordPhase;
@@ -17,6 +17,9 @@ export interface RecordState {
   countdown: number;
   /** When the recording began (ms since epoch), for the timer. */
   startedAt: number | null;
+  /** When the current pause began, and the paused time before it (left out of the timer). */
+  pausedAt: number | null;
+  pausedMs: number;
   /** The last error, shown until the next attempt. */
   error: string | null;
 }
@@ -26,11 +29,14 @@ const IDLE: RecordState = {
   windowId: null,
   countdown: 0,
   startedAt: null,
+  pausedAt: null,
+  pausedMs: 0,
   error: null,
 };
 
 let state: RecordState = IDLE;
 let cleanup: (() => void) | undefined;
+let scroll: AutoScroll | undefined;
 /** Held open while recording; if this page goes away, the background worker stops the recording. */
 let port: ReturnType<typeof browser.runtime.connect> | undefined;
 let pingTimer: number | undefined;
@@ -43,7 +49,7 @@ function openPort() {
   const p = browser.runtime.connect({ name: RECORDING_PORT });
   port = p;
   p.onDisconnect.addListener(() => {
-    if (port === p && state.phase === 'recording') openPort();
+    if (port === p && (state.phase === 'recording' || state.phase === 'paused')) openPort();
   });
   window.clearInterval(pingTimer);
   pingTimer = window.setInterval(() => {
@@ -195,17 +201,17 @@ export async function startRecording(
       if (moved) void stopRecording('Recording stopped because the device was moved or resized.');
     }, 250);
     const previous = cleanup;
-    let cancelScroll: (() => void) | undefined;
     cleanup = () => {
       window.clearInterval(watch);
-      cancelScroll?.();
+      scroll?.cancel();
+      scroll = undefined;
       previous?.();
     };
 
     // Scroll the page down by itself, then stop the recording when it reaches the bottom.
     const frame = target.querySelector<HTMLIFrameElement>('iframe.frame');
     if (prefs.autoScroll && frame) {
-      cancelScroll = runAutoScroll(frame, prefs.scrollSpeed, () => void stopRecording());
+      scroll = runAutoScroll(frame, prefs.scrollSpeed, () => void stopRecording());
     }
   } catch (e) {
     cleanup?.();
@@ -216,7 +222,7 @@ export async function startRecording(
 
 /** Stops the recording. The background worker then opens the review page. */
 export async function stopRecording(note?: string): Promise<void> {
-  if (state.phase !== 'recording') return;
+  if (state.phase !== 'recording' && state.phase !== 'paused') return;
   const { windowId } = state;
   set({ ...state, phase: 'stopping' });
   cleanup?.();
@@ -227,6 +233,28 @@ export async function stopRecording(note?: string): Promise<void> {
   set({ ...IDLE, windowId, error: response.ok ? (note ?? null) : response.error });
 }
 
+/** Pauses the recording: nothing is recorded, and auto-scroll holds still, until resumed. */
+export async function pauseRecording(): Promise<void> {
+  if (state.phase !== 'recording') return;
+  const response = await sendRecordMessage({ type: 'record-pause' });
+  if (!response.ok || getRecordState().phase !== 'recording') return;
+  scroll?.pause();
+  set({ ...state, phase: 'paused', pausedAt: Date.now() });
+}
+
+export async function resumeRecording(): Promise<void> {
+  if (state.phase !== 'paused') return;
+  const response = await sendRecordMessage({ type: 'record-resume' });
+  if (!response.ok || getRecordState().phase !== 'paused') return;
+  scroll?.resume();
+  set({
+    ...state,
+    phase: 'recording',
+    pausedMs: state.pausedMs + Date.now() - (state.pausedAt ?? Date.now()),
+    pausedAt: null,
+  });
+}
+
 /** Cancels a countdown that has not started recording yet. */
 export function cancelCountdown() {
   if (state.phase === 'countdown') set({ ...IDLE });
@@ -235,7 +263,7 @@ export function cancelCountdown() {
 /** Stops a recording of a window that is closing, so the video is kept. */
 export function stopIfRecording(windowId: number) {
   if (state.windowId !== windowId) return;
-  if (state.phase === 'recording') void stopRecording();
+  if (state.phase === 'recording' || state.phase === 'paused') void stopRecording();
   else cancelCountdown();
 }
 

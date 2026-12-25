@@ -4,6 +4,8 @@ export type RuntimeMessage =
   | { type: 'capture' } // take a PNG screenshot of the tab's visible area
   | { type: 'record-start'; options: RecordStartOptions } // start recording one device's screen
   | { type: 'record-stop' } // stop the recording and open the review page
+  | { type: 'record-pause' } // pause the recording (nothing is recorded until resumed)
+  | { type: 'record-resume' }
   | { type: 'request-mic' } // ask for microphone permission (opens a small window)
   | { type: 'mic-result'; ok: boolean; error?: string } // the answer, from that window
   | { type: 'keepalive' }; // sent while the permission window is open, so the worker stays awake
@@ -67,7 +69,9 @@ export type OffscreenMessage =
       streamId: string;
       options: RecordStartOptions;
     }
-  | { target: 'offscreen'; type: 'offscreen-stop' };
+  | { target: 'offscreen'; type: 'offscreen-stop' }
+  | { target: 'offscreen'; type: 'offscreen-pause' }
+  | { target: 'offscreen'; type: 'offscreen-resume' };
 
 export type OffscreenStartResponse = { ok: true } | { ok: false; error: string };
 export type OffscreenStopResponse = { ok: true; id: string } | { ok: false; error: string };
@@ -88,9 +92,12 @@ export async function captureTab(): Promise<CaptureResponse> {
   }
 }
 
-/** Asks the background worker to start or stop recording; answers when it is done. */
+/** Asks the background worker to start, pause, resume or stop recording; answers when done. */
 export async function sendRecordMessage(
-  message: Extract<RuntimeMessage, { type: 'record-start' | 'record-stop' }>,
+  message: Extract<
+    RuntimeMessage,
+    { type: 'record-start' | 'record-stop' | 'record-pause' | 'record-resume' }
+  >,
 ): Promise<RecordResponse> {
   try {
     const response = (await browser.runtime.sendMessage(message)) as RecordResponse | undefined;
