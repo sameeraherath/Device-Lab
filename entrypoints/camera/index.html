@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Camera – Device Lab</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #2b2d31;
+      }
+      video {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        /* A mirror, like every selfie camera. */
+        transform: scaleX(-1);
+      }
+    </style>
+  </head>
+  <body>
+    <video autoplay muted playsinline></video>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

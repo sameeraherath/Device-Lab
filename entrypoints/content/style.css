@@ -143,7 +143,49 @@
   cursor: default;
 }
 
+.record-pause {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  margin-inline-end: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+}
+
+.record-pause svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.record-pause:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.record-pause:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Paused: the record button stops pulsing and its time blinks. */
+.window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] {
+  background: #8a2a24;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] svg {
+    animation: none;
+  }
+
+  .window:has(.record-pause[aria-pressed='true']) .record-btn[data-recording] span {
+    animation: record-pulse 1s steps(2, jump-none) infinite;
+  }
+
   .record-btn[data-recording] svg {
     animation: record-pulse 1.2s ease-in-out infinite;
   }
@@ -183,6 +225,67 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+/* Information while recording (not an error), e.g. the camera bubble falling back. */
+.record-note {
+  background: #1d2a3a;
+  color: #d7e8ff;
+  box-shadow: 0 0 0 1px rgba(77, 163, 255, 0.5);
+}
+
+/* ---- Camera bubble: over a corner of the device screen while recording with the camera ---- */
+.camera-bubble {
+  position: absolute;
+  z-index: 3;
+  aspect-ratio: 1;
+  max-block-size: 70%;
+  box-sizing: border-box;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #2b2d31;
+  box-shadow:
+    0 0 0 3px #fff,
+    0 4px 16px rgba(0, 0, 0, 0.35);
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.camera-bubble[data-corner='top-left'] {
+  inset: 16px auto auto 16px;
+}
+
+.camera-bubble[data-corner='top-right'] {
+  inset: 16px 16px auto auto;
+}
+
+.camera-bubble[data-corner='bottom-left'] {
+  inset: auto auto 16px 16px;
+}
+
+.camera-bubble[data-corner='bottom-right'] {
+  inset: auto 16px 16px auto;
+}
+
+.camera-bubble[data-dragging] {
+  cursor: grabbing;
+}
+
+.camera-bubble iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  pointer-events: none;
+}
+
+/* The site blocks the camera here: a placeholder, which the recorder covers with the camera. */
+.camera-bubble[data-fallback] {
+  border: 2px dashed rgba(255, 255, 255, 0.7);
+  background: rgba(43, 45, 49, 0.6);
+  box-shadow: none;
+  cursor: default;
 }
 
 /* ---- Record menu: popover under the Record button ---- */
@@ -396,6 +499,17 @@
 .rec-select select option {
   background: #28292c;
   color: #e8eaed;
+}
+
+.rec-color {
+  inline-size: 32px;
+  block-size: 26px;
+  padding: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: #1b1c1f;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  cursor: pointer;
 }
 
 .rec-number {
@@ -2179,6 +2293,11 @@
 
 .window[data-capture-target] :is(.lid, .base, .neck, .foot, .hw-button, .screen.bare) {
   box-shadow: none !important;
+}
+
+/* The title bar's drop shadow reaches over the top of the device: keep only its thin ring. */
+.window[data-capture-target] .titlebar {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 /* Screen: only the page area, like a screenshot taken on the device itself. */

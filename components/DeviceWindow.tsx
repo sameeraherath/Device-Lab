@@ -6,6 +6,7 @@ import { DeviceFrame } from './DeviceFrame';
 import { FinishPicker } from './FinishPicker';
 import { dismissRecordError, stopIfRecording, useRecordState } from '@/lib/record';
 import { RecordMenu } from './RecordMenu';
+import { CameraBubble } from './CameraBubble';
 import {
   BAR_WIDTH,
   MIN_BAR_WIDTH,
@@ -35,7 +36,15 @@ export function DeviceWindow({ win, pageUrl }: Props) {
   const [dragging, setDragging] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const record = useRecordState();
-  const recordingHere = record.windowId === win.id && record.phase === 'recording';
+  const recordingHere =
+    record.windowId === win.id && (record.phase === 'recording' || record.phase === 'paused');
+  // The camera bubble shows from the countdown until the recording stops.
+  const cameraHere =
+    record.windowId === win.id &&
+    record.camera !== null &&
+    ['countdown', 'starting', 'recording', 'paused'].includes(record.phase)
+      ? record.camera
+      : null;
   // Closing the window while it records keeps the video.
   useEffect(() => () => stopIfRecording(win.id), [win.id]);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -267,6 +276,7 @@ export function DeviceWindow({ win, pageUrl }: Props) {
                   setTimeout(syncTheme, 800);
                 }}
               />
+              {cameraHere && <CameraBubble camera={cameraHere} />}
             </DeviceFrame>
           </div>
         </div>
@@ -277,6 +287,11 @@ export function DeviceWindow({ win, pageUrl }: Props) {
       {record.windowId === win.id && record.phase === 'countdown' && (
         <div class="record-countdown" aria-hidden="true">
           {record.countdown}
+        </div>
+      )}
+      {record.note && record.windowId === win.id && recordingHere && (
+        <div class="record-error record-note" role="status">
+          <span>{record.note}</span>
         </div>
       )}
       {record.error && record.windowId === win.id && (

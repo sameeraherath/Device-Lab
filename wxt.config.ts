@@ -41,5 +41,10 @@ export default defineConfig({
       'tabCapture',
       'offscreen',
     ],
+    // The camera bubble is a frame on the page. A fresh address each session (use_dynamic_url)
+    // keeps other sites from embedding it.
+    web_accessible_resources: [
+      { resources: ['camera.html'], matches: ['<all_urls>'], use_dynamic_url: true },
+    ],
   },
 });

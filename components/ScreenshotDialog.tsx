@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { getDevice } from '@/lib/devices';
 import type { CaptureResult } from '@/lib/capture';
-import type {
-  ScreenshotPrefs,
-  ShotBackground,
-  ShotFormat,
-  ShotMode,
-  ShotPadding,
+import {
+  PADDING_SHARE,
+  type ScreenshotPrefs,
+  type ShotBackground,
+  type ShotFormat,
+  type ShotMode,
+  type ShotPadding,
 } from '@/lib/storage';
 
 export interface ShotOutcome {
@@ -38,11 +39,11 @@ const BACKGROUNDS: { id: ShotBackground; label: string }[] = [
   { id: 'custom', label: 'Colour' },
 ];
 
-const PADDINGS: { id: ShotPadding; label: string; share: number }[] = [
-  { id: 'none', label: 'None', share: 0 },
-  { id: 'small', label: 'Small', share: 0.04 },
-  { id: 'medium', label: 'Medium', share: 0.08 },
-  { id: 'large', label: 'Large', share: 0.14 },
+export const PADDINGS: { id: ShotPadding; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'small', label: 'Small' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'large', label: 'Large' },
 ];
 
 const PREVIEW_MAX = 1100;
@@ -78,9 +79,7 @@ function compose(result: CaptureResult, prefs: ScreenshotPrefs): HTMLCanvasEleme
           ? '#000000'
           : prefs.color;
   const share =
-    framed && prefs.background !== 'transparent'
-      ? (PADDINGS.find((p) => p.id === prefs.padding)?.share ?? 0)
-      : 0;
+    framed && prefs.background !== 'transparent' ? (PADDING_SHARE[prefs.padding] ?? 0) : 0;
   const pad = Math.round(Math.max(src.width, src.height) * share);
   if (!fill && pad === 0) return src;
   const out = document.createElement('canvas');

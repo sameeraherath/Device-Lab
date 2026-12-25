@@ -1,11 +1,15 @@
+import type { MediaKind } from './storage';
+
 // Typed messages sent from the content script to the background worker.
 export type RuntimeMessage =
   | { type: 'close' } // last window closed: drop the header rule
   | { type: 'capture' } // take a PNG screenshot of the tab's visible area
   | { type: 'record-start'; options: RecordStartOptions } // start recording one device's screen
   | { type: 'record-stop' } // stop the recording and open the review page
-  | { type: 'request-mic' } // ask for microphone permission (opens a small window)
-  | { type: 'mic-result'; ok: boolean; error?: string } // the answer, from that window
+  | { type: 'record-pause' } // pause the recording (nothing is recorded until resumed)
+  | { type: 'record-resume' }
+  | { type: 'request-media'; kind: MediaKind } // ask for mic or camera permission (small window)
+  | { type: 'media-result'; kind: MediaKind; ok: boolean; error?: string } // the answer, from it
   | { type: 'keepalive' }; // sent while the permission window is open, so the worker stays awake
 
 export type CaptureResponse = { ok: true; dataUrl: string } | { ok: false; error: string };
@@ -42,10 +46,26 @@ export interface RecordStartOptions {
   mic: boolean;
   /** Record the sound the page plays. */
   pageAudio: boolean;
+  /**
+   * The page blocks the camera bubble, so the recorder draws the camera itself, as a circle at
+   * this rectangle (CSS px of the viewport, like `rect`). Camera permission is already granted.
+   */
+  camera?: { rect: ViewRect };
+  /**
+   * Record the device with its frame: `rect` is then the whole device, and `mask` is a PNG data URL
+   * whose alpha is the device's shape (taken once at the start; the device cannot move meanwhile).
+   */
+  frame?: {
+    mask: string;
+    /** A colour (#rrggbb) around the device, or `null` for a transparent video. */
+    color: string | null;
+    /** Space around the device, as a share of its longer side. */
+    padding: number;
+  };
 }
 
 export type RecordResponse = { ok: true } | { ok: false; error: string };
-export type MicResponse = { ok: true } | { ok: false; error: string };
+export type MediaResponse = { ok: true } | { ok: false; error: string };
 
 // Messages between the background worker and the offscreen recorder. `target` keeps them from
 // being handled by any other extension page.
@@ -56,7 +76,9 @@ export type OffscreenMessage =
       streamId: string;
       options: RecordStartOptions;
     }
-  | { target: 'offscreen'; type: 'offscreen-stop' };
+  | { target: 'offscreen'; type: 'offscreen-stop' }
+  | { target: 'offscreen'; type: 'offscreen-pause' }
+  | { target: 'offscreen'; type: 'offscreen-resume' };
 
 export type OffscreenStartResponse = { ok: true } | { ok: false; error: string };
 export type OffscreenStopResponse = { ok: true; id: string } | { ok: false; error: string };
@@ -77,9 +99,12 @@ export async function captureTab(): Promise<CaptureResponse> {
   }
 }
 
-/** Asks the background worker to start or stop recording; answers when it is done. */
+/** Asks the background worker to start, pause, resume or stop recording; answers when done. */
 export async function sendRecordMessage(
-  message: Extract<RuntimeMessage, { type: 'record-start' | 'record-stop' }>,
+  message: Extract<
+    RuntimeMessage,
+    { type: 'record-start' | 'record-stop' | 'record-pause' | 'record-resume' }
+  >,
 ): Promise<RecordResponse> {
   try {
     const response = (await browser.runtime.sendMessage(message)) as RecordResponse | undefined;
@@ -89,12 +114,13 @@ export async function sendRecordMessage(
   }
 }
 
-/** Asks for microphone permission. Opens a small window the first time; answers when decided. */
-export async function requestMic(): Promise<MicResponse> {
+/** Asks for mic or camera permission. Opens a small window the first time; answers when decided. */
+export async function requestMedia(kind: MediaKind): Promise<MediaResponse> {
   try {
     const response = (await browser.runtime.sendMessage({
-      type: 'request-mic',
-    } satisfies RuntimeMessage)) as MicResponse | undefined;
+      type: 'request-media',
+      kind,
+    } satisfies RuntimeMessage)) as MediaResponse | undefined;
     return response ?? { ok: false, error: 'The permission service did not answer.' };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

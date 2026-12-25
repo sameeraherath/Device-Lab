@@ -17,6 +17,8 @@ export interface StoredRecording {
   height: number;
   /** The file has a sound track (older recordings have no value). */
   hasAudio?: boolean;
+  /** The video has a transparent background (WebM with alpha). */
+  transparent?: boolean;
 }
 
 function open(): Promise<IDBDatabase> {

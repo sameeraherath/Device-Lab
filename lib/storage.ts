@@ -94,6 +94,14 @@ export type ShotFormat = 'png' | 'jpeg' | 'webp';
 export type ShotBackground = 'transparent' | 'white' | 'black' | 'custom';
 export type ShotPadding = 'none' | 'small' | 'medium' | 'large';
 
+/** Space around a framed device, as a share of its longer side (screenshots and recordings). */
+export const PADDING_SHARE: Record<ShotPadding, number> = {
+  none: 0,
+  small: 0.04,
+  medium: 0.08,
+  large: 0.14,
+};
+
 export interface ScreenshotPrefs {
   mode: ShotMode;
   format: ShotFormat;
@@ -165,7 +173,14 @@ export interface RecordPrefs {
   quality: RecordQuality;
   /** Seconds counted down before recording starts (0 starts at once). */
   countdown: number;
+  /** Record the device with its frame, instead of only its screen. */
+  frame: boolean;
+  /** With the frame: a transparent background (WebM) instead of `bgColor`. */
   transparent: boolean;
+  /** With the frame: the background colour (#rrggbb) around the device. */
+  bgColor: string;
+  /** With the frame on a colour: the space around the device. */
+  padding: ShotPadding;
   fps: 30 | 60;
   cameraCorner: CameraCorner;
   cameraSize: CameraSize;
@@ -181,7 +196,10 @@ export const DEFAULT_RECORD_PREFS: RecordPrefs = {
   scrollSpeed: 'medium',
   quality: 'good',
   countdown: 3,
+  frame: false,
   transparent: false,
+  bgColor: '#e8eaed',
+  padding: 'medium',
   fps: 30,
   cameraCorner: 'bottom-right',
   cameraSize: 'medium',
@@ -210,7 +228,13 @@ export async function getRecordPrefs(): Promise<RecordPrefs> {
         typeof raw.countdown === 'number' && Number.isFinite(raw.countdown)
           ? Math.min(MAX_COUNTDOWN, Math.max(0, Math.round(raw.countdown)))
           : d.countdown,
+      frame: bool(raw.frame, d.frame),
       transparent: bool(raw.transparent, d.transparent),
+      bgColor:
+        typeof raw.bgColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.bgColor)
+          ? raw.bgColor
+          : d.bgColor,
+      padding: pick(raw.padding, ['none', 'small', 'medium', 'large'], d.padding),
       fps: raw.fps === 60 ? 60 : 30,
       cameraCorner: pick(
         raw.cameraCorner,
@@ -233,20 +257,23 @@ export async function setRecordPrefs(prefs: RecordPrefs): Promise<void> {
   }
 }
 
-// Whether the microphone has been allowed for this extension (set after Chrome's prompt).
-const MIC_KEY = 'micGranted';
+/** A device Chrome asks permission for: the microphone or the camera. */
+export type MediaKind = 'mic' | 'camera';
 
-export async function getMicGranted(): Promise<boolean> {
+// Whether the microphone or camera has been allowed for this extension (set after Chrome's prompt).
+const MEDIA_KEYS: Record<MediaKind, string> = { mic: 'micGranted', camera: 'cameraGranted' };
+
+export async function getMediaGranted(kind: MediaKind): Promise<boolean> {
   try {
-    return (await browser.storage.local.get(MIC_KEY))[MIC_KEY] === true;
+    return (await browser.storage.local.get(MEDIA_KEYS[kind]))[MEDIA_KEYS[kind]] === true;
   } catch {
     return false;
   }
 }
 
-export async function setMicGranted(granted: boolean): Promise<void> {
+export async function setMediaGranted(kind: MediaKind, granted: boolean): Promise<void> {
   try {
-    await browser.storage.local.set({ [MIC_KEY]: granted });
+    await browser.storage.local.set({ [MEDIA_KEYS[kind]]: granted });
   } catch {
     // Storage is a convenience only; ignore failures.
   }

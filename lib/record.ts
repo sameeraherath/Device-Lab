@@ -2,12 +2,25 @@
 // recorder do the capturing; this measures the device's screen, keeps the window on top and
 // untouched while recording, and exposes the state to the UI.
 import { useEffect, useState } from 'preact/hooks';
-import { runAutoScroll } from './autoScroll';
-import { CaptureError, assertInView, measure } from './capture';
-import { RECORDING_PORT, requestMic, sendRecordMessage } from './messages';
-import { getMicGranted, type RecordPrefs } from './storage';
+import { runAutoScroll, type AutoScroll } from './autoScroll';
+import { CaptureError, assertInView, captureWindow, measure } from './capture';
+import {
+  RECORDING_PORT,
+  requestMedia,
+  sendRecordMessage,
+  type RecordStartOptions,
+} from './messages';
+import {
+  PADDING_SHARE,
+  getMediaGranted,
+  getRecordPrefs,
+  setRecordPrefs,
+  type CameraCorner,
+  type CameraSize,
+  type RecordPrefs,
+} from './storage';
 
-export type RecordPhase = 'idle' | 'countdown' | 'starting' | 'recording' | 'stopping';
+export type RecordPhase = 'idle' | 'countdown' | 'starting' | 'recording' | 'paused' | 'stopping';
 
 export interface RecordState {
   phase: RecordPhase;
@@ -17,20 +30,77 @@ export interface RecordState {
   countdown: number;
   /** When the recording began (ms since epoch), for the timer. */
   startedAt: number | null;
+  /** When the current pause began, and the paused time before it (left out of the timer). */
+  pausedAt: number | null;
+  pausedMs: number;
+  /**
+   * The camera bubble, when recording with the camera: `live` is the bubble on the page (the tab
+   * recording picks it up), `fallback` means the page blocks it and the recorder draws the camera.
+   */
+  camera: {
+    status: 'waiting' | 'live' | 'fallback';
+    corner: CameraCorner;
+    size: CameraSize;
+  } | null;
+  /** Something to know while recording (not an error). */
+  note: string | null;
   /** The last error, shown until the next attempt. */
   error: string | null;
 }
+
+/** What the camera page inside the bubble reports: working, blocked by the site, or no camera. */
+export type CameraStatus = 'ok' | 'blocked' | 'missing';
+/** How long to wait for the bubble's camera before treating it as blocked. */
+const CAMERA_WAIT_MS = 4000;
+export const CAMERA_BLOCKED_NOTE =
+  'Camera preview is blocked on this site, but your camera is still being recorded.';
 
 const IDLE: RecordState = {
   phase: 'idle',
   windowId: null,
   countdown: 0,
   startedAt: null,
+  pausedAt: null,
+  pausedMs: 0,
+  camera: null,
+  note: null,
   error: null,
 };
 
 let state: RecordState = IDLE;
 let cleanup: (() => void) | undefined;
+let scroll: AutoScroll | undefined;
+/** The bubble's last report, and whoever is waiting for it. */
+let cameraStatus: CameraStatus | null = null;
+let cameraWaiter: ((s: CameraStatus) => void) | null = null;
+
+/** Called by the camera bubble when its camera works or fails. */
+export function reportCameraStatus(status: CameraStatus) {
+  cameraStatus = status;
+  cameraWaiter?.(status);
+  cameraWaiter = null;
+}
+
+function waitForCamera(): Promise<CameraStatus> {
+  if (cameraStatus) return Promise.resolve(cameraStatus);
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      cameraWaiter = null;
+      resolve('blocked'); // the bubble never loaded: the page blocks it
+    }, CAMERA_WAIT_MS);
+    cameraWaiter = (s) => {
+      window.clearTimeout(timer);
+      resolve(s);
+    };
+  });
+}
+
+/** Moves the camera bubble to another corner (dragged), and remembers it. */
+export function setCameraCorner(corner: CameraCorner) {
+  if (!state.camera || state.camera.status === 'fallback') return; // the recorder's circle is fixed
+  set({ ...state, camera: { ...state.camera, corner } });
+  void getRecordPrefs().then((p) => setRecordPrefs({ ...p, cameraCorner: corner }));
+}
 /** Held open while recording; if this page goes away, the background worker stops the recording. */
 let port: ReturnType<typeof browser.runtime.connect> | undefined;
 let pingTimer: number | undefined;
@@ -43,7 +113,7 @@ function openPort() {
   const p = browser.runtime.connect({ name: RECORDING_PORT });
   port = p;
   p.onDisconnect.addListener(() => {
-    if (port === p && state.phase === 'recording') openPort();
+    if (port === p && (state.phase === 'recording' || state.phase === 'paused')) openPort();
   });
   window.clearInterval(pingTimer);
   pingTimer = window.setInterval(() => {
@@ -94,7 +164,20 @@ export async function startRecording(
   deviceName: string,
   prefs: Pick<
     RecordPrefs,
-    'quality' | 'fps' | 'countdown' | 'autoScroll' | 'scrollSpeed' | 'mic' | 'pageAudio'
+    | 'quality'
+    | 'fps'
+    | 'countdown'
+    | 'autoScroll'
+    | 'scrollSpeed'
+    | 'mic'
+    | 'pageAudio'
+    | 'frame'
+    | 'transparent'
+    | 'bgColor'
+    | 'padding'
+    | 'mode'
+    | 'cameraCorner'
+    | 'cameraSize'
   >,
 ): Promise<void> {
   if (state.phase !== 'idle') return;
@@ -102,31 +185,81 @@ export async function startRecording(
   set({ ...IDLE, phase: 'starting', windowId });
 
   try {
-    // The microphone has to be allowed before anything starts (asked once, in a small window).
-    if (prefs.mic && !(await getMicGranted())) {
-      const mic = await requestMic();
+    // The microphone and camera have to be allowed before anything starts (asked once each, in a
+    // small window).
+    if (prefs.mic && !(await getMediaGranted('mic'))) {
+      const mic = await requestMedia('mic');
       if (!mic.ok) throw new CaptureError(mic.error);
     }
+    const withCamera = prefs.mode === 'camera';
+    if (withCamera && !(await getMediaGranted('camera'))) {
+      const camera = await requestMedia('camera');
+      if (!camera.ok) throw new CaptureError(camera.error);
+    }
+
+    // The bubble shows from here on (during the countdown too, so you can see yourself).
+    cameraStatus = null;
+    const camera: RecordState['camera'] = withCamera
+      ? { status: 'waiting', corner: prefs.cameraCorner, size: prefs.cameraSize }
+      : null;
+    // The latest bubble state (it can be dragged to another corner during the countdown).
+    const cam = () => getRecordState().camera ?? camera;
+    set({ ...IDLE, phase: 'starting', windowId, camera });
 
     // Count down first. Cancel (the button) or closing the window ends it.
     for (let left = prefs.countdown; left > 0; left--) {
-      set({ ...IDLE, phase: 'countdown', windowId, countdown: left });
+      set({ ...IDLE, phase: 'countdown', windowId, countdown: left, camera: cam() });
       await new Promise<void>((r) => setTimeout(r, 1000));
       if (getRecordState().phase !== 'countdown') return; // cancelled
     }
-    set({ ...IDLE, phase: 'starting', windowId });
+    set({ ...IDLE, phase: 'starting', windowId, camera: cam() });
+
+    // The camera bubble: on the page if the site allows it, else drawn by the recorder.
+    let cameraOptions: RecordStartOptions['camera'];
+    let note: string | null = null;
+    if (withCamera) {
+      const status = await waitForCamera();
+      if (status === 'missing') {
+        throw new CaptureError('No camera was found. Connect one or record without the camera.');
+      }
+      if (status === 'blocked') {
+        const spot = target.querySelector<HTMLElement>('.camera-bubble');
+        if (!spot) throw new CaptureError('The camera bubble is not ready. Try again.');
+        cameraOptions = { rect: measure(spot) };
+        note = CAMERA_BLOCKED_NOTE;
+      }
+      set({
+        ...getRecordState(),
+        camera: { ...cam()!, status: status === 'ok' ? 'live' : 'fallback' },
+        note,
+      });
+    }
 
     if (target.hasAttribute('data-minimized')) {
       throw new CaptureError('Restore the window first, then start recording.');
     }
-    const screenEl = target.querySelector<HTMLElement>('.screen');
-    if (!screenEl) throw new CaptureError('The device is not ready yet. Try again in a moment.');
-    const rect = measure(screenEl);
+    // The part that is recorded: the screen alone, or the whole device with its frame.
+    const cropEl = target.querySelector<HTMLElement>(prefs.frame ? '.device' : '.screen');
+    if (!cropEl) throw new CaptureError('The device is not ready yet. Try again in a moment.');
+    const rect = measure(cropEl);
     assertInView(rect);
 
-    // Same look as a "screen" screenshot: square corners, no cutout. Removed when it ends.
+    // The device's shape, once: the same white-then-black capture as a "device" screenshot.
+    // Its alpha cuts the page behind out of every video frame.
+    let frameOptions: RecordStartOptions['frame'];
+    if (prefs.frame) {
+      const shape = await captureWindow(target.getRootNode() as ShadowRoot, windowId, 'device');
+      frameOptions = {
+        mask: shape.canvas.toDataURL('image/png'),
+        color: prefs.transparent ? null : prefs.bgColor,
+        padding: prefs.transparent ? 0 : (PADDING_SHARE[prefs.padding] ?? 0),
+      };
+    }
+
+    // Screen only: the look of a "screen" screenshot (square corners, no cutout). With the frame:
+    // the look of a "device" screenshot (no shadows). Removed when it ends.
     target.setAttribute('data-capture-target', '');
-    target.setAttribute('data-capture-mode', 'screen');
+    target.setAttribute('data-capture-mode', prefs.frame ? 'device' : 'screen');
     cleanup = () => {
       target.removeAttribute('data-capture-target');
       target.removeAttribute('data-capture-mode');
@@ -150,37 +283,39 @@ export async function startRecording(
         },
         dpr: window.devicePixelRatio || 1,
         deviceName,
-        trim: scaled ? 1 : 0,
+        trim: scaled && !prefs.frame ? 1 : 0,
         quality: prefs.quality,
         fps: prefs.fps,
         mic: prefs.mic,
         pageAudio: prefs.pageAudio,
+        ...(frameOptions ? { frame: frameOptions } : {}),
+        ...(cameraOptions ? { camera: cameraOptions } : {}),
       },
     });
     if (!response.ok) throw new CaptureError(response.error);
-    set({ ...IDLE, phase: 'recording', windowId, startedAt: Date.now() });
+    set({ ...IDLE, phase: 'recording', windowId, startedAt: Date.now(), camera: cam(), note });
     openPort();
 
     // The crop is fixed on the screen, so a moved or resized device would record the wrong area.
     const watch = window.setInterval(() => {
-      const now = measure(screenEl);
+      const now = measure(cropEl);
       const moved = ['x', 'y', 'w', 'h'].some(
         (k) => Math.abs(now[k as keyof typeof now] - rect[k as keyof typeof rect]) > 0.5,
       );
       if (moved) void stopRecording('Recording stopped because the device was moved or resized.');
     }, 250);
     const previous = cleanup;
-    let cancelScroll: (() => void) | undefined;
     cleanup = () => {
       window.clearInterval(watch);
-      cancelScroll?.();
+      scroll?.cancel();
+      scroll = undefined;
       previous?.();
     };
 
     // Scroll the page down by itself, then stop the recording when it reaches the bottom.
     const frame = target.querySelector<HTMLIFrameElement>('iframe.frame');
     if (prefs.autoScroll && frame) {
-      cancelScroll = runAutoScroll(frame, prefs.scrollSpeed, () => void stopRecording());
+      scroll = runAutoScroll(frame, prefs.scrollSpeed, () => void stopRecording());
     }
   } catch (e) {
     cleanup?.();
@@ -191,7 +326,7 @@ export async function startRecording(
 
 /** Stops the recording. The background worker then opens the review page. */
 export async function stopRecording(note?: string): Promise<void> {
-  if (state.phase !== 'recording') return;
+  if (state.phase !== 'recording' && state.phase !== 'paused') return;
   const { windowId } = state;
   set({ ...state, phase: 'stopping' });
   cleanup?.();
@@ -202,6 +337,28 @@ export async function stopRecording(note?: string): Promise<void> {
   set({ ...IDLE, windowId, error: response.ok ? (note ?? null) : response.error });
 }
 
+/** Pauses the recording: nothing is recorded, and auto-scroll holds still, until resumed. */
+export async function pauseRecording(): Promise<void> {
+  if (state.phase !== 'recording') return;
+  const response = await sendRecordMessage({ type: 'record-pause' });
+  if (!response.ok || getRecordState().phase !== 'recording') return;
+  scroll?.pause();
+  set({ ...state, phase: 'paused', pausedAt: Date.now() });
+}
+
+export async function resumeRecording(): Promise<void> {
+  if (state.phase !== 'paused') return;
+  const response = await sendRecordMessage({ type: 'record-resume' });
+  if (!response.ok || getRecordState().phase !== 'paused') return;
+  scroll?.resume();
+  set({
+    ...state,
+    phase: 'recording',
+    pausedMs: state.pausedMs + Date.now() - (state.pausedAt ?? Date.now()),
+    pausedAt: null,
+  });
+}
+
 /** Cancels a countdown that has not started recording yet. */
 export function cancelCountdown() {
   if (state.phase === 'countdown') set({ ...IDLE });
@@ -210,7 +367,7 @@ export function cancelCountdown() {
 /** Stops a recording of a window that is closing, so the video is kept. */
 export function stopIfRecording(windowId: number) {
   if (state.windowId !== windowId) return;
-  if (state.phase === 'recording') void stopRecording();
+  if (state.phase === 'recording' || state.phase === 'paused') void stopRecording();
   else cancelCountdown();
 }
 

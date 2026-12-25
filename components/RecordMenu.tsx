@@ -2,18 +2,30 @@
 // "Start recording". While a recording or countdown runs, the button stops or cancels it instead.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { canAutoScroll, SCROLL_SPEEDS } from '@/lib/autoScroll';
-import { requestMic } from '@/lib/messages';
-import { cancelCountdown, startRecording, stopRecording, useRecordState } from '@/lib/record';
+import { requestMedia } from '@/lib/messages';
+import {
+  cancelCountdown,
+  pauseRecording,
+  resumeRecording,
+  startRecording,
+  stopRecording,
+  useRecordState,
+  type RecordState,
+} from '@/lib/record';
+import { PADDINGS } from './ScreenshotDialog';
 import {
   DEFAULT_RECORD_PREFS,
   MAX_COUNTDOWN,
-  getMicGranted,
+  getMediaGranted,
   getRecordPrefs,
   setRecordPrefs,
+  type CameraCorner,
+  type CameraSize,
   type RecordMode,
   type RecordPrefs,
   type RecordQuality,
   type ScrollSpeed,
+  type ShotPadding,
 } from '@/lib/storage';
 
 const hasInvokers = 'commandForElement' in HTMLButtonElement.prototype;
@@ -32,7 +44,18 @@ const SPEEDS: { id: ScrollSpeed; name: string }[] = [
   { id: 'fast', name: 'Fast' },
 ];
 
-const SOON = 'Coming in the next update';
+const CORNERS: { id: CameraCorner; name: string }[] = [
+  { id: 'top-left', name: 'Top left' },
+  { id: 'top-right', name: 'Top right' },
+  { id: 'bottom-left', name: 'Bottom left' },
+  { id: 'bottom-right', name: 'Bottom right' },
+];
+
+const CAMERA_SIZES: { id: CameraSize; name: string }[] = [
+  { id: 'small', name: 'S' },
+  { id: 'medium', name: 'M' },
+  { id: 'large', name: 'L' },
+];
 
 /** Small drawings of what goes in the video. */
 function ModeDrawing({ mode }: { mode: RecordMode }) {
@@ -126,7 +149,8 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
   // False when the framed page is from another site and cannot be scrolled by script.
   const [canScroll, setCanScroll] = useState(true);
   const mine = record.windowId === windowId;
-  const recording = mine && record.phase === 'recording';
+  const paused = mine && record.phase === 'paused';
+  const recording = mine && (record.phase === 'recording' || paused);
   const counting = mine && record.phase === 'countdown';
   const busy = record.phase !== 'idle' && !recording && !counting;
   const otherActive = record.phase !== 'idle' && !mine;
@@ -147,9 +171,9 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
       update({ mic: false });
       return;
     }
-    if (!(await getMicGranted())) {
+    if (!(await getMediaGranted('mic'))) {
       setMicNote('Waiting for permission…');
-      const result = await requestMic();
+      const result = await requestMedia('mic');
       if (!result.ok) {
         update({ mic: false });
         setMicNote(result.error);
@@ -257,10 +281,26 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
             </>
           )}
         </svg>
-        <span>
-          {recording ? <RecordTimer startedAt={record.startedAt} /> : counting ? 'Cancel' : 'Rec'}
-        </span>
+        <span>{recording ? <RecordTimer record={record} /> : counting ? 'Cancel' : 'Rec'}</span>
       </button>
+      {recording && (
+        <button
+          type="button"
+          class="record-pause"
+          aria-label={paused ? 'Resume recording' : 'Pause recording'}
+          title={paused ? 'Resume recording' : 'Pause recording'}
+          aria-pressed={paused}
+          onClick={() => void (paused ? resumeRecording() : pauseRecording())}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            {paused ? (
+              <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+            ) : (
+              <path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" />
+            )}
+          </svg>
+        </button>
+      )}
       {/* Right after its trigger, so browsers add no implicit aria-details. */}
       <div
         ref={menuRef}
@@ -286,14 +326,140 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
             type="button"
             class="rec-tile"
             role="radio"
-            aria-checked={false}
-            aria-disabled="true"
-            title={`Device with camera. ${SOON}`}
+            aria-checked={prefs.mode === 'camera'}
+            title="Device with your camera in a corner"
+            onClick={() => update({ mode: 'camera' })}
           >
             <ModeDrawing mode="camera" />
-            <span class="visually-hidden">Device with camera ({SOON})</span>
+            <span class="visually-hidden">Device with camera</span>
           </button>
         </div>
+        {prefs.mode === 'camera' && (
+          <div class="rec-row">
+            <span class="rec-icon" aria-hidden="true">
+              <Svg>
+                <circle cx="12" cy="12" r="9" />
+                <circle cx="12" cy="10" r="3" />
+                <path d="M6.5 18.5c1.5-3 9.5-3 11 0" />
+              </Svg>
+            </span>
+            <span class="rec-label">Camera</span>
+            <span class="rec-select">
+              <select
+                aria-label="Camera corner"
+                value={prefs.cameraCorner}
+                onChange={(e) =>
+                  update({
+                    cameraCorner: (e.currentTarget as HTMLSelectElement).value as CameraCorner,
+                  })
+                }
+              >
+                {CORNERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </span>
+            <div class="rec-seg" role="radiogroup" aria-label="Camera size">
+              {CAMERA_SIZES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.cameraSize === c.id}
+                  aria-label={`${c.id[0]!.toUpperCase()}${c.id.slice(1)} camera`}
+                  onClick={() => update({ cameraSize: c.id })}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div class="rec-row">
+          <span class="rec-icon" aria-hidden="true">
+            <Svg>
+              <rect x="7" y="2" width="10" height="20" rx="3" />
+              <rect x="9" y="5" width="6" height="13" rx="1" />
+            </Svg>
+          </span>
+          <span class="rec-label" id={`${menuId}-area`}>
+            Record
+          </span>
+          <div class="rec-seg" role="radiogroup" aria-labelledby={`${menuId}-area`}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!prefs.frame}
+              title="Only the screen, like a recording made on the device"
+              onClick={() => update({ frame: false })}
+            >
+              Screen
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={prefs.frame}
+              title="The device with its frame"
+              onClick={() => update({ frame: true })}
+            >
+              With frame
+            </button>
+          </div>
+        </div>
+        {prefs.frame && (
+          <>
+            <Switch
+              label="Transparent background"
+              checked={prefs.transparent}
+              onChange={(transparent) => update({ transparent })}
+            >
+              <Svg>
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 12h18M12 3v18" />
+              </Svg>
+            </Switch>
+            {prefs.transparent ? (
+              <p class="rec-note">Saved as WebM, the video format that keeps transparency.</p>
+            ) : (
+              <div class="rec-row">
+                <span class="rec-icon" aria-hidden="true">
+                  <Svg>
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <rect x="8" y="7" width="8" height="10" rx="1.5" />
+                  </Svg>
+                </span>
+                <span class="rec-label">Background</span>
+                <input
+                  type="color"
+                  class="rec-color"
+                  aria-label="Background colour"
+                  value={prefs.bgColor}
+                  onChange={(e) => update({ bgColor: (e.currentTarget as HTMLInputElement).value })}
+                />
+                <span class="rec-select">
+                  <select
+                    aria-label="Space around the device"
+                    value={prefs.padding}
+                    onChange={(e) =>
+                      update({
+                        padding: (e.currentTarget as HTMLSelectElement).value as ShotPadding,
+                      })
+                    }
+                  >
+                    {PADDINGS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id === 'none' ? 'No space' : `${p.label} space`}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </div>
+            )}
+          </>
+        )}
 
         <Switch label="Microphone" checked={prefs.mic} onChange={(on) => void toggleMic(on)}>
           <Svg>
@@ -445,35 +611,31 @@ export function RecordMenu({ windowId, deviceName, minimized, getRoot }: Props) 
               ))}
             </div>
           </div>
-          <Switch
-            label="Transparent background"
-            checked={false}
-            disabled
-            title={SOON}
-            onChange={() => {}}
-          >
-            <Svg>
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M3 12h18M12 3v18" />
-            </Svg>
-          </Switch>
         </details>
       </div>
       <span class="visually-hidden" role="status">
-        {counting ? `Recording starts in ${record.countdown}` : recording ? 'Recording' : ''}
+        {counting
+          ? `Recording starts in ${record.countdown}`
+          : paused
+            ? 'Recording paused'
+            : recording
+              ? 'Recording'
+              : ''}
       </span>
     </>
   );
 }
 
-/** Elapsed recording time, m:ss, ticking once a second. */
-function RecordTimer({ startedAt }: { startedAt: number | null }) {
+/** Recorded time (pauses left out), m:ss, ticking once a second. */
+function RecordTimer({ record }: { record: RecordState }) {
+  const { startedAt, pausedAt, pausedMs } = record;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  const total = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const until = pausedAt ?? now;
+  const total = startedAt ? Math.max(0, Math.floor((until - startedAt - pausedMs) / 1000)) : 0;
   return (
     <>
       Stop {Math.floor(total / 60)}:{String(total % 60).padStart(2, '0')}

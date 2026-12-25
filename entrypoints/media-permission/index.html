@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
-    <title>Microphone – Device Lab</title>
+    <title>Permission – Device Lab</title>
     <style>
       body {
         margin: 0;
@@ -33,10 +33,8 @@
   </head>
   <body>
     <main>
-      <h1>Allow the microphone</h1>
-      <p id="status">
-        Chrome is asking for permission. Choose <strong>Allow</strong> to record your voice.
-      </p>
+      <h1 id="title">Allow access</h1>
+      <p id="status">Chrome is asking for permission.</p>
       <button id="retry" type="button" hidden>Try again</button>
     </main>
     <script type="module" src="./main.ts"></script>

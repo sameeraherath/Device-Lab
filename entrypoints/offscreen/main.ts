@@ -39,6 +39,9 @@ const AUDIO_MIME_TYPES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=opus',
 ];
+/** A transparent video needs WebM: MP4 (H.264) has no alpha. VP8 and VP9 keep it in Chrome. */
+const ALPHA_MIME_TYPES = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+const ALPHA_AUDIO_MIME_TYPES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus'];
 /** If the encoder never reports that it finished, give up waiting after this long. */
 const STOP_TIMEOUT_MS = 15_000;
 
@@ -135,6 +138,12 @@ interface Session {
   width: number;
   height: number;
   hasAudio: boolean;
+  transparent: boolean;
+  /** While paused, no frames are drawn and the recorder keeps nothing. */
+  paused: boolean;
+  /** When the current pause began, and the paused time before it, left out of the duration. */
+  pausedAt: number | null;
+  pausedMs: number;
   /** Stops the audio sources and closes the audio mixer. */
   releaseAudio: () => void;
   options: RecordStartOptions;
@@ -170,10 +179,16 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
   let source: FrameSource | null = null;
   let micStream: MediaStream | null = null;
   let audioContext: AudioContext | null = null;
+  let cameraStream: MediaStream | null = null;
+  let cameraTimer = 0;
+  /** Stops the microphone, the camera and the audio mixer. */
   const releaseAudio = () => {
+    window.clearInterval(cameraTimer);
     micStream?.getTracks().forEach((t) => t.stop());
+    cameraStream?.getTracks().forEach((t) => t.stop());
     void audioContext?.close().catch(() => {});
     micStream = null;
+    cameraStream = null;
     audioContext = null;
   };
   const releaseAll = () => {
@@ -231,35 +246,132 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
     const scale = [options.viewport.w, options.viewport.clientW]
       .map(scaleFor)
       .reduce((best, s) => (Math.abs(s - options.dpr) < Math.abs(best - options.dpr) ? s : best));
-    const { rect, trim } = options;
-    const sx = Math.max(0, Math.ceil(rect.x * scale - 1e-6) + trim);
-    const sy = Math.max(0, Math.ceil(rect.y * scale - 1e-6) + trim);
-    const sw = Math.min(
-      source.width - sx,
-      Math.floor((rect.x + rect.w) * scale + 1e-6) - sx - trim,
-    );
-    const sh = Math.min(
-      source.height - sy,
-      Math.floor((rect.y + rect.h) * scale + 1e-6) - sy - trim,
-    );
+    const { rect, trim, frame } = options;
+    // Screen only: whole pixels inside the screen, so no edge pixel is a blend with the bezel.
+    // With the frame: every pixel the device touches (its edge is cut by the mask).
+    const lo = frame ? Math.floor : Math.ceil;
+    const hi = frame ? Math.ceil : Math.floor;
+    const e = frame ? 1e-6 : -1e-6;
+    const sx = Math.max(0, lo(rect.x * scale + e) + trim);
+    const sy = Math.max(0, lo(rect.y * scale + e) + trim);
+    const sw = Math.min(source.width - sx, hi((rect.x + rect.w) * scale - e) - sx - trim);
+    const sh = Math.min(source.height - sy, hi((rect.y + rect.h) * scale - e) - sy - trim);
     if (sw < 16 || sh < 16) throw new Error('The device is too small or off screen to record.');
+
+    // The whole picture: the crop, plus the space around a framed device on a colour.
+    const pad = frame ? Math.round(Math.max(sw, sh) * frame.padding) : 0;
+    const fullW = sw + pad * 2;
+    const fullH = sh + pad * 2;
 
     // Shrink to the chosen quality (never enlarge), keeping the shape. H.264 needs even sizes.
     const preset = QUALITY[options.quality] ?? QUALITY.good;
-    const fit = Math.min(1, preset.longSide / Math.max(sw, sh));
-    const width = even(sw * fit);
-    const height = even(sh * fit);
+    const fit = Math.min(1, preset.longSide / Math.max(fullW, fullH));
+    const width = even(fullW * fit);
+    const height = even(fullH * fit);
 
+    const transparent = !!frame && frame.color === null;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: false })!;
+    const out = canvas.getContext('2d', { alpha: transparent })!;
+    // With the recorder's own camera circle, tab frames go to a base picture first, and the
+    // output is redrawn at the frame rate (a still page sends few frames; the camera keeps moving).
+    const base = options.camera ? new OffscreenCanvas(width, height) : null;
+    const ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D = base
+      ? base.getContext('2d', { alpha: transparent })!
+      : out;
+    // Tab video pixels to output pixels: `k` per pixel, starting at (ox, oy).
+    let k = width / sw;
+    let ox = 0;
+    let oy = 0;
+
+    let draw: (f: CanvasImageSource) => void;
+    if (!frame) {
+      draw = (f) => ctx.drawImage(f, sx, sy, sw, sh, 0, 0, width, height);
+    } else {
+      // Each frame: the device box, cut to the device's shape by the mask's alpha, then put on
+      // the background (or nothing, for a transparent video), centred in the padding.
+      const mask = await createImageBitmap(await (await fetch(frame.mask)).blob());
+      const dw = Math.max(2, Math.round(sw * fit));
+      const dh = Math.max(2, Math.round(sh * fit));
+      const dx = Math.round((width - dw) / 2);
+      const dy = Math.round((height - dh) / 2);
+      k = dw / sw;
+      ox = dx;
+      oy = dy;
+      const work = new OffscreenCanvas(dw, dh);
+      const wctx = work.getContext('2d')!;
+      draw = (f) => {
+        wctx.globalCompositeOperation = 'copy';
+        wctx.drawImage(f, sx, sy, sw, sh, 0, 0, dw, dh);
+        wctx.globalCompositeOperation = 'destination-in';
+        wctx.drawImage(mask, 0, 0, dw, dh);
+        if (transparent) {
+          ctx.clearRect(0, 0, width, height);
+        } else {
+          ctx.fillStyle = frame.color!;
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.drawImage(work, dx, dy);
+      };
+    }
+
+    if (options.camera && base) {
+      // The site blocks the camera bubble: draw the camera as a mirrored circle in its place.
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: 'user' },
+          audio: false,
+        });
+      } catch (e) {
+        if (e instanceof DOMException && /NotAllowed|Security/.test(e.name)) {
+          throw new Error('CAMERA_DENIED', { cause: e });
+        }
+        if (e instanceof DOMException && e.name === 'NotFoundError') {
+          throw new Error('No camera was found. Connect one or record without the camera.', {
+            cause: e,
+          });
+        }
+        throw e;
+      }
+      const cam = document.createElement('video');
+      cam.muted = true;
+      cam.srcObject = cameraStream;
+      await cam.play();
+      const c = options.camera.rect;
+      const cx = (c.x * scale - sx) * k + ox;
+      const cy = (c.y * scale - sy) * k + oy;
+      const d = c.w * scale * k;
+      const ring = Math.max(2, 3 * scale * k);
+      cameraTimer = window.setInterval(() => {
+        if (session?.paused) return;
+        if (transparent) out.clearRect(0, 0, width, height);
+        out.drawImage(base, 0, 0);
+        const vw = cam.videoWidth;
+        const vh = cam.videoHeight;
+        if (!vw || !vh) return;
+        const side = Math.min(vw, vh);
+        out.save();
+        out.beginPath();
+        out.arc(cx + d / 2, cy + d / 2, d / 2, 0, Math.PI * 2);
+        out.clip();
+        out.translate(cx + d, cy);
+        out.scale(-1, 1); // a mirror, like the bubble on the page
+        out.drawImage(cam, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, d, d);
+        out.restore();
+        out.beginPath();
+        out.arc(cx + d / 2, cy + d / 2, d / 2 - ring / 2, 0, Math.PI * 2);
+        out.lineWidth = ring;
+        out.strokeStyle = '#fff';
+        out.stroke();
+      }, 1000 / FPS);
+    }
 
     const hasAudio = mixedTrack !== null;
-    const mimeType =
-      [...(hasAudio ? AUDIO_MIME_TYPES : []), ...VIDEO_MIME_TYPES].find((t) =>
-        MediaRecorder.isTypeSupported(t),
-      ) ?? '';
+    const candidates = transparent
+      ? [...(hasAudio ? ALPHA_AUDIO_MIME_TYPES : []), ...ALPHA_MIME_TYPES]
+      : [...(hasAudio ? AUDIO_MIME_TYPES : []), ...VIDEO_MIME_TYPES];
+    const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
     // The canvas stream sends a frame whenever the canvas is drawn, at most FPS a second.
     const output = canvas.captureStream(FPS);
     if (mixedTrack) output.addTrack(mixedTrack);
@@ -276,7 +388,9 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       if (e.data.size > 0) chunks.push(e.data);
     };
 
-    source.start((frame) => ctx.drawImage(frame, sx, sy, sw, sh, 0, 0, width, height));
+    source.start((f) => {
+      if (!session?.paused) draw(f);
+    });
     recorder.start(1000);
 
     session = {
@@ -289,12 +403,31 @@ async function start(streamId: string, options: RecordStartOptions): Promise<voi
       width,
       height,
       hasAudio,
+      transparent,
+      paused: false,
+      pausedAt: null,
+      pausedMs: 0,
       releaseAudio,
       options,
     };
   } catch (e) {
     releaseAll();
     throw e;
+  }
+}
+
+function setPaused(paused: boolean) {
+  const s = session;
+  if (!s) throw new Error('No recording is running.');
+  if (s.paused === paused) return;
+  s.paused = paused;
+  if (paused) {
+    s.pausedAt = Date.now();
+    if (s.recorder.state === 'recording') s.recorder.pause();
+  } else {
+    s.pausedMs += Date.now() - (s.pausedAt ?? Date.now());
+    s.pausedAt = null;
+    if (s.recorder.state === 'paused') s.recorder.resume();
   }
 }
 
@@ -326,10 +459,11 @@ async function stop(): Promise<string> {
     mimeType: s.mimeType,
     deviceName: s.options.deviceName,
     createdAt: Date.now(),
-    durationMs: Date.now() - s.startedAt,
+    durationMs: Date.now() - s.startedAt - s.pausedMs - (s.pausedAt ? Date.now() - s.pausedAt : 0),
     width: s.width,
     height: s.height,
     hasAudio: s.hasAudio,
+    transparent: s.transparent,
   });
   s.chunks.length = 0;
   return id;
@@ -346,6 +480,15 @@ browser.runtime.onMessage.addListener((message: OffscreenMessage, _sender, sendR
         sendResponse({ ok: false, error: errorText(e) } satisfies OffscreenStartResponse),
       );
     return true;
+  }
+  if (message.type === 'offscreen-pause' || message.type === 'offscreen-resume') {
+    try {
+      setPaused(message.type === 'offscreen-pause');
+      sendResponse({ ok: true });
+    } catch (e) {
+      sendResponse({ ok: false, error: errorText(e) });
+    }
+    return;
   }
   if (message.type === 'offscreen-stop') {
     stop()

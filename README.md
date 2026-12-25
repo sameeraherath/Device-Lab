@@ -40,6 +40,12 @@ tab.
   - **Device on background**: the framed device on a colour you choose.
 - **Save it your way.** PNG, JPEG or WebP, with the file size shown before you save, or copy it
   straight to the clipboard.
+- **Screen recording.** Record one device as a video, right from its title bar:
+  - **Screen** or **with frame**: just the screen, or the whole device on a colour you choose or
+    on a **transparent** background (WebM).
+  - **Camera bubble**: your camera in a corner of the device. Drag it to another corner.
+  - **Microphone and page audio**, **auto-scroll** (slow, medium or fast), **pause and resume**.
+  - HD, Full HD or 2K, 30 or 60 fps, with a countdown. Preview, then download as MP4 or WebM.
 - **Focus mode.** A calm dark background behind the devices that hides the page, so you only see
   the devices.
 
@@ -96,7 +102,8 @@ Close a device with the × in its title bar, or close all of Device Lab from the
 ## Privacy
 
 Device Lab collects nothing and sends nothing. It has no server, no analytics and no ads. Your
-settings are saved only in Chrome on your computer, and screenshots never leave your computer. It
+settings are saved only in Chrome on your computer, and screenshots and recordings never leave your
+computer. The microphone and camera are only used while you record, after Chrome asks you once. It
 only works on the tab where you click its icon.
 
 Read the full [privacy policy](PRIVACY.md).
@@ -107,7 +114,9 @@ Read the full [privacy policy](PRIVACY.md).
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `activeTab`                           | Works only on the tab where you click the icon, and takes screenshots when you ask.                                                                                                                |
 | `scripting`                           | Adds the Device Lab windows and icon bar to that tab.                                                                                                                                              |
-| `storage`                             | Remembers your settings on your computer: last and recent devices, colours, screenshot options, custom devices and Focus mode.                                                                     |
+| `storage`                             | Remembers your settings on your computer: last and recent devices, colours, screenshot and recording options, custom devices and Focus mode.                                                       |
+| `tabCapture`                          | Records the video (and, if you turn it on, the sound) of the tab you clicked, only when you press Record.                                                                                          |
+| `offscreen`                           | Runs the recorder in a hidden page, because Chrome does not allow recording in the background worker.                                                                                              |
 | `declarativeNetRequestWithHostAccess` | Many sites block being shown in a frame. This removes that block only for the tab you clicked, only for the same site, and only while Device Lab is open, so the page can show inside the devices. |
 
 ## Good to know
@@ -158,11 +167,18 @@ After `npm run build`, click the reload button on the extension's card in `chrom
 
 ```
 entrypoints/
-  background.ts     Toolbar click: adds the frame rule and the UI; takes tab screenshots
+  background.ts     Toolbar click: adds the frame rule and the UI; takes tab screenshots;
+                    starts and stops recordings
   content/          The UI added to the page (index.tsx) and its styles (style.css)
+  offscreen/        Hidden recorder page: crops the tab video, mixes audio, encodes the video
+  recording/        Review page: preview, download or discard a recording
+  media-permission/ Small window that asks for the microphone or camera once
+  camera/           The camera bubble's contents, shown in a frame over the device
 components/         Preact components: device window and frame, icon bar, device picker,
-                    colour picker, screenshot menu and dialog, Focus mode
-lib/                Logic: devices and frames, window placement, storage, screenshot engine
+                    colour picker, screenshot menu and dialog, record menu, camera bubble,
+                    Focus mode
+lib/                Logic: devices and frames, window placement, storage, screenshot engine,
+                    recording control, auto-scroll, recording storage
 data/
   devices.json      Every device (size, pixel ratio, group) and the frame presets
   device-colors.md  Where each official colour comes from
