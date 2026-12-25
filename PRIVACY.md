@@ -23,8 +23,8 @@ Device Lab saves a few settings with Chrome's own storage, on your computer only
 - the last device you used and your recent devices
 - the colour you chose for each device
 - your screenshot options (mode, format and background)
-- your recording options (quality, frame rate, countdown, auto-scroll and whether the microphone and page audio are on)
-- whether you have allowed the microphone for Device Lab
+- your recording options (screen or frame, background, camera corner and size, quality, frame rate, countdown, auto-scroll and whether the microphone and page audio are on)
+- whether you have allowed the microphone and the camera for Device Lab
 - custom devices you added
 - whether Focus mode was on
 
@@ -36,7 +36,9 @@ Screenshots are made on your computer. They are only saved where you choose, or 
 
 ## Recordings
 
-When you press Record, Device Lab records the screen of one device, and nothing else, as a video on your computer. If you turn them on, it also records your microphone and the sound the page plays. Chrome asks your permission for the microphone the first time. Nothing is recorded unless you start a recording, and the microphone is only used while you record.
+When you press Record, Device Lab records one device, its screen or the device with its frame, and nothing else, as a video on your computer. If you turn them on, it also records your microphone, the sound the page plays, and your camera in a small circle over the device. Chrome asks your permission for the microphone and the camera the first time. Nothing is recorded unless you start a recording, and the microphone and camera are only used while you record.
+
+The camera circle is shown inside a small Device Lab frame on the page. The site you are on cannot see or read the camera picture; it only learns whether the frame could start the camera.
 
 The finished video is kept in Chrome's storage on your computer so you can preview and download it. It is deleted when you download or discard it, and automatically after 24 hours. Device Lab never uploads recordings, and never sends them anywhere.
 
